@@ -46,7 +46,7 @@ Analyze historical price data to identify downtrend periods (peak-to-trough) and
 ## 3. Prerequisites
 
 - Python 3.9+
-- FMP API key (set `FMP_API_KEY` environment variable or use `--api-key`)
+- FMP API key (set `FMP_API_KEY` environment variable or use `--api-key`). The stock universe comes from the company screener, which the free FMP plan does not include (HTTP 402/403); a plan that includes it is required (see [FMP plans]({{ '/en/getting-started/' | relative_url }}#fmp-plans))
 - Required packages: `requests`, `pandas`, `numpy` (standard data analysis stack)
 
 ---
@@ -72,6 +72,12 @@ exits 1 without a report. Otherwise the report is written with verdict
 `partial`. Other failures are counted and the run goes on. Read the verdict
 before the statistics: exit 0 means the report was written, not that every
 symbol was evaluated.
+
+`--peak-window` and `--trough-window` independently set the number of trading
+days on each side of a candidate and must be positive integers. Evaluation needs
+at least `2 * max(peak_window, trough_window) + 1` bars. Analyses made before
+the fix for #956 with different windows used the peak window for both: rerun
+those analyses rather than only regenerating the HTML.
 
 ```bash
 python3 skills/downtrend-duration-analyzer/scripts/analyze_downtrends.py \

@@ -595,8 +595,8 @@ def test_docs_workflow_is_pinned_and_covers_issue_contract():
     expected_actions = {
         "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",  # pragma: allowlist secret
         "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",  # pragma: allowlist secret
-        "astral-sh/setup-uv": "68559e99cc807c1eb7e9238fd43a15bba460eec2",  # pragma: allowlist secret
-        "ruby/setup-ruby": "b3aaceaef7e0ee231b499e7b5f49c03fc1d32199",  # pragma: allowlist secret
+        "astral-sh/setup-uv": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",  # pragma: allowlist secret
+        "ruby/setup-ruby": "dded702b094698505298fa97dd589e6cd7f0db38",  # pragma: allowlist secret
         "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",  # pragma: allowlist secret
         "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",  # pragma: allowlist secret
         "actions/cache": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",  # pragma: allowlist secret
@@ -840,12 +840,14 @@ def test_legacy_unconditional_entry_remains_offline(tmp_path):
 
 def test_committed_fmp_exception_is_exact_scoped_and_expiring(tmp_path):
     entries = json.loads((ROOT / "config/docs-external-link-allowlist.json").read_text())["entries"]
-    assert len(entries) == 1
-    assert entries[0]["url"] == FMP_DOCS
-    assert entries[0]["statuses"] == [403]
-    assert entries[0]["owner"] == "tradermonty"
-    assert entries[0]["expires_on"] == "2026-12-31"
-    errors, report, _, _ = scoped_run(tmp_path, [_response(403), _response(403)], entries=entries)
+    by_url = {entry["url"]: entry for entry in entries}
+    # Pin the committed set so a new exception needs a deliberate test change.
+    assert set(by_url) == {FMP_DOCS, "https://uptrend-dashboard.streamlit.app"}
+    fmp = by_url[FMP_DOCS]
+    assert fmp["statuses"] == [403]
+    assert fmp["owner"] == "tradermonty"
+    assert fmp["expires_on"] == "2027-06-30"
+    errors, report, _, _ = scoped_run(tmp_path, [_response(403), _response(403)], entries=[fmp])
     assert errors == []
     assert report["summary"]["unverifiable"] == 1
 

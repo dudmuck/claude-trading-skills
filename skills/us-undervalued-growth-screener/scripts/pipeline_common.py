@@ -473,6 +473,58 @@ def load_config(path: Path | None) -> dict[str, Any]:
     return config
 
 
+def _empty_universe_message(client: Any) -> str:
+    """Error text for an empty listing universe; names a plan restriction when FMP refused it."""
+    for failure in getattr(client, "failures", None) or []:
+        if (
+            isinstance(failure, Mapping)
+            and "company-screener" in str(failure.get("endpoint", ""))
+            and failure.get("status_code") in (402, 403)
+        ):
+            if failure.get("status_code") == 403:
+                # The recorded failure carries no body, so a 403 cannot be told
+                # apart from a bad key or WAF block.
+                return (
+                    "FMP refused the company screener request (HTTP 403); check the "
+                    "API key and that the plan includes the company screener. See "
+                    "docs/en/getting-started.md#fmp-plans."
+                )
+            return (
+                "FMP plan does not include the company screener endpoint (HTTP 402/403); "
+                "this is a plan restriction, not an empty market. Switch to an FMP plan "
+                "that includes the screener. See docs/en/getting-started.md#fmp-plans."
+            )
+    return "FMP company screener returned no normalized listing rows"
+
+
+def explain_empty_universe(client: Any) -> str:
+    """ZERO_RESULT_REASON code for an empty listing universe (Issue #969).
+
+    A recorded company-screener failure (HTTP refusal, request error, unusable body) is a
+    fetch failure. Otherwise the code is value-based: rows came back but none carried a
+    usable ``price`` or ``marketCap`` (the two fields ``normalize_listing`` requires), or the
+    screener returned no rows at all. The counts come from ``collect_listing_universe``.
+    """
+    for failure in getattr(client, "failures", None) or []:
+        if isinstance(failure, Mapping) and "company-screener" in str(failure.get("endpoint", "")):
+            return "universe_fetch_failed"
+    usage = getattr(client, "listing_field_usage", None) or {}
+    if usage.get("rows"):
+        # Raw rows came back yet none survived: no single row has both fields usable. Name the
+        # field usable in fewer rows (price on a tie), so universe_empty means no raw rows.
+        field = min(("price", "marketCap"), key=lambda name: usage.get(name, 0))
+        return f"universe_missing_required_field:{field}"
+    return "universe_empty"
+
+
+class EmptyUniverseError(ValueError):
+    """The listing universe is empty; carries the ZERO_RESULT_REASON code for the CLI."""
+
+    def __init__(self, client: Any) -> None:
+        super().__init__(_empty_universe_message(client))
+        self.zero_result_reason = explain_empty_universe(client)
+
+
 def is_common_stock(row: Mapping[str, Any]) -> bool:
     if bool(row.get("isEtf")) or bool(row.get("isFund")):
         return False

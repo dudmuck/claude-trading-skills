@@ -52,6 +52,36 @@ The CANSLIM Screener applies William O'Neil's growth stock selection system -- d
 
 ---
 
+### Evaluation coverage
+
+JSON and Markdown report `evaluation_coverage` over the requested universe before
+`--top`. `complete` requires usable evidence for every configured component and
+symbol. Ranked rows may retain historical fallback scores; JSON
+`evaluation_unavailable` names their unavailable components and reasons. Read
+incomplete results as undetermined, even when ranked stocks are displayed.
+Measured nonpositive annual EPS remains evaluated. Explicit `--disable-rs`
+excludes L from the required set, and supported Finviz ownership recovery counts
+as available evidence. L is evaluated only when it was scored against the
+benchmark (`rs_scoring_path` `weighted_relative` or `legacy_relative`); the
+penalized absolute fallback leaves it unavailable.
+
+For N, a valid quote `avgVolume` is preferred. When absent or invalid, reuse S's
+90-bar history, exclude its newest potentially unfinished bar and average the
+next 50 volumes. This documented reference differs from the provider's average
+and adds no API call. All 50 volumes must be finite nonnegative numbers, with a
+positive mean. JSON `avg_volume_source` records `quote` or
+`history_50_excluding_newest`. Missing current volume or an unusable reference
+makes breakout unknown (`null`) and N unavailable; with a usable average, a genuine
+zero current volume is a measured non-breakout. The breakout volume ratio must be strictly above 1.4.
+
+For A, unknown revenue in any of four years or a zero starting denominator makes
+revenue validation unavailable: revenue CAGR stays `null`, the EPS-only score
+has no buyback penalty, and A is marked unavailable in coverage. Measured flat
+or ending-zero revenue retains the penalty. Markdown states the missing check;
+a high EPS-only score does not establish complete evidence. Rerun affected older
+reports to apply these corrections.
+
+
 ## 2. Prerequisites
 
 > FMP API key is required. The free tier (250 calls/day) supports up to 35 stocks per run. Use `--max-candidates 35` to stay within the limit.

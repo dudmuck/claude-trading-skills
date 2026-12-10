@@ -53,6 +53,32 @@ CANSLIM Screenerは、William O'Neilが著書「How to Make Money in Stocks」�
 
 ---
 
+### 評価カバレッジ
+
+JSON・Markdown の `evaluation_coverage` は `--top` 適用前の対象銘柄全体を集計します。
+`complete` は設定された全必須コンポーネントを全銘柄で評価できた場合に限ります。
+従来の代替スコアを使った銘柄が順位表に残る場合も、JSON の
+`evaluation_unavailable` に未評価のコンポーネントと理由を記録します。
+順位が表示されても、不完全な結果は判定不能として読んでください。
+実測された年次 EPS の非正値は評価済みです。明示的な `--disable-rs` は L を
+必須対象から除外し、Finviz による対応済みの機関保有比率の補完は有効な証拠として扱います。
+L はベンチマーク比で採点された場合（`rs_scoring_path` が `weighted_relative` または
+`legacy_relative`）のみ評価済みです。ペナルティ付きの絶対リターンによる代替採点では未評価のままです。
+
+N は有効な quote の `avgVolume` を優先します。欠測・不正値の場合は S 用の90本の履歴を再利用し、
+未完了の可能性がある最新足を除いた次の50本の出来高を平均します。これは定義済みの参照平均で、
+プロバイダーの平均値の再現ではありません。追加のAPI呼び出しは行いません。
+50本すべてが有限・非負の数値で、平均が正であることを要求します。JSON の
+`avg_volume_source` は `quote` または `history_50_excluding_newest` を記録します。
+当日の出来高が欠測、または平均を計測できない場合は breakout を不明（`null`）とし、N を未評価にします。
+平均を計測できる場合、実測ゼロ出来高は評価済みの非ブレイクアウトです。ブレイクアウトには出来高比が1.4を厳密に超える必要があります。
+
+A は4年分の売上のどれかが不明、または開始年の売上がゼロの場合に売上検証を未評価とします。
+売上 CAGR は `null` とし、EPSだけの点数を保持して根拠のない買戻しペナルティは付けず、
+カバレッジ上の A を未評価にします。実測の横ばい売上や終了年のゼロ売上には通常のペナルティを適用します。
+Markdown に不足する検証を表示します。EPSだけの高得点を完全な評価と解釈せず、影響のある過去レポートは再実行してください。
+
+
 ## 2. 前提条件
 
 > FMP APIキーが必須です。無料ティア（250回/日）で35銘柄のスクリーニングが可能です。40銘柄フルスクリーニングには有料プランが推奨されます。最新の料金と上限は [FMP プラン]({{ '/ja/getting-started/' | relative_url }}#fmp-plans) を参照してください。
@@ -95,15 +121,15 @@ export FMP_API_KEY=your_key_here
 
 ```bash
 # デフォルト設定（S&P 500 トップ40銘柄、上位20件をレポート）
-python3 skills/canslim-screener/scripts/screen_canslim.py
+python3 skills/canslim-screener/scripts/screen_canslim.py --output-dir reports/
 ```
 
 ### カスタム設定
 
 ```bash
-# 無料ティア向け（35銘柄、上位10件）
+# 無料ティア向け（35銘柄まで）
 python3 skills/canslim-screener/scripts/screen_canslim.py \
-  --max-candidates 35 --top 10 --output-dir reports/
+  --max-candidates 35 --output-dir reports/
 ```
 
 ### Claudeへの自然言語
@@ -177,13 +203,13 @@ CANSLIM手法でS&P 500銘柄をスクリーニングして
 **プロンプト:**
 ```
 半導体セクターの銘柄でCANSLIMスクリーニングをして。
-NVDA, AVGO, AMD, INTC, QCOM, MRVL, TXN, AMAT, LRCX, KLAC を分析して。
+NVDA, AMD, QCOM, AVGO, TXN, INTC, MU, MRVL, AMAT, LRCX を分析して。
 ```
 
 **Claudeの動作:**
 ```bash
 python3 skills/canslim-screener/scripts/screen_canslim.py \
-  --universe NVDA AVGO AMD INTC QCOM MRVL TXN AMAT LRCX KLAC \
+  --universe NVDA AMD QCOM AVGO TXN INTC MU MRVL AMAT LRCX \
   --output-dir reports/
 ```
 

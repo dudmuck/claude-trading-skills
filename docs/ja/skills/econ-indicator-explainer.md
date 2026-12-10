@@ -3,7 +3,7 @@ layout: default
 title: "Econ Indicator Explainer"
 grand_parent: 日本語
 parent: スキルガイド
-nav_order: 25
+nav_order: 26
 lang_peer: /en/skills/econ-indicator-explainer/
 permalink: /ja/skills/econ-indicator-explainer/
 generated: true
@@ -17,6 +17,7 @@ Static knowledge base for ~30 economic indicators. Given an indicator name (or F
 
 <span class="badge badge-free">API不要</span>
 
+[スキルパッケージをダウンロード (.skill)](https://github.com/tradermonty/claude-trading-skills/raw/main/skill-packages/econ-indicator-explainer.skill){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [GitHubでソースを見る](https://github.com/tradermonty/claude-trading-skills/tree/main/skills/econ-indicator-explainer){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 > **Note:** This page has not yet been translated into Japanese.

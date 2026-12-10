@@ -82,6 +82,31 @@ python3 skills/crypto-regime-analyzer/scripts/crypto_regime_analyzer.py \
 
 Options: `--top-n <int>` universe size (default 20), `--cache-dir <path>` fetch cache location (default `.crypto_regime_cache`), `--quiet`.
 
+
+CoinGecko universe data is checked before use or caching: missing, empty or malformed
+`id`/`symbol` fields, unsafe coin IDs, and an empty universe after exclusions cause
+an explicit `COINGECKO_UNIVERSE_*` error. Invalid same-day caches also fail explicitly;
+remove or repair the affected cache only after investigating its cause. `--top-n`
+must be a positive integer. Global BTC dominance and market_chart price pairs are
+also validated before caching: dominance is a finite non-bool number in (0, 100],
+and nonempty price pairs have finite positive non-bool values/timestamps in strict
+time order. Bad cached closes/dominance fail explicitly and remain untouched.
+Legacy close-only caches carry no timestamp evidence. No rows are reordered,
+zero-filled or resampled. Invalid BTC history prevents a normal report; optional
+dominance failure remains explicitly unavailable. Funding is outside these
+CoinGecko response contracts. Scoring formulas remain unchanged.
+
+Binance funding is validated as a batch before use or caching. A malformed
+selected rate or duplicate selected pair makes the entire funding component
+unavailable, rather than retaining an apparently valid prefix. Rates must be
+finite non-boolean numbers in [-1, 1]; API decimal strings are normalized, while
+cached rates must already be numeric and belong to the requested cohort.
+Invalid caches are refreshed; failed acquisition/validation is not cached.
+Missing USDT perpetuals and unrelated delivery contracts are allowed, so this
+does not establish complete funding coverage for the tracked coin universe.
+These consumer checks do not establish live Binance compatibility or scheduled
+canary coverage; regional HTTP restrictions remain unavailable data.
+
 ### Phase 2: Interpret the Output
 
 The script writes `crypto_regime.json` (machine-readable, for chaining into other skills) and `crypto_regime.md` (one-page report), and prints a one-line summary:
@@ -112,6 +137,7 @@ The script writes two artifacts to `--output-dir` and prints a one-line summary 
 - `references/crypto_regime_methodology.md` — full scoring rationale, every threshold table, the offline snapshot JSON schema, and the live data-source endpoint list.
 - `scripts/crypto_regime_analyzer.py` — CLI orchestrator (entry point).
 - `scripts/data_client.py` — CoinGecko/Binance fetchers, per-day cache, dominance history accumulator, offline loader.
+- `scripts/binance_payloads.py` — selected funding batch and cache validation.
 - `scripts/calculators/` — one module per component; pure functions, fully unit-tested.
 - `scripts/scorer.py` — weighted composite with proportional weight redistribution.
 - `scripts/tests/` — tests covering every component, the scorer, sparse-data fail-closed behavior, and end-to-end bull/bear/degraded snapshots.

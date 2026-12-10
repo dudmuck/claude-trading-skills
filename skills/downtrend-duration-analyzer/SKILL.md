@@ -20,7 +20,7 @@ Analyze historical price data to identify downtrend periods (peak-to-trough) and
 ## Prerequisites
 
 - Python 3.9+
-- FMP API key (set `FMP_API_KEY` environment variable or use `--api-key`)
+- FMP API key (set `FMP_API_KEY` environment variable or use `--api-key`). The stock universe comes from the company screener, which the free FMP plan does not include (HTTP 402/403); a plan that includes it is required (see `docs/en/getting-started.md#fmp-plans`)
 - Required packages: `requests`, `pandas`, `numpy` (standard data analysis stack)
 
 The generated FMP client calls `/stable/company-screener` and
@@ -42,6 +42,21 @@ exits 1 without a report. Otherwise the report is written with verdict
 `partial`. Other failures are counted and the run goes on. Read the verdict
 before the statistics: exit 0 means the report was written, not that every
 symbol was evaluated.
+
+A run that ends with no stock universe or no downtrend prints one
+`ZERO_RESULT_REASON=<code>` line to stderr. Exit 1 covers a failed or empty
+screener (`universe_fetch_failed`, `universe_empty`,
+`universe_missing_required_field:symbol`) and a run with no downtrend whose
+coverage is not `complete` (`incomplete_evaluation`; the report is still
+written). Exit 0 with `no_downtrends_found` means every symbol was evaluated.
+See `docs/dev/provider-contracts.md`.
+
+`--peak-window` and `--trough-window` independently set the number of trading
+days on each side of a candidate and must be positive integers. A symbol needs
+at least `2 * max(peak_window, trough_window) + 1` bars to be evaluated.
+Analyses produced before the fix for #956 with different peak and trough
+windows used the peak window for both; rerun those analyses rather than merely
+regenerating their HTML reports.
 
 ## Workflow
 

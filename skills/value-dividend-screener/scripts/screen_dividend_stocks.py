@@ -26,10 +26,12 @@ import math
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timezone
+from statistics import median
 from typing import Optional
 
 from _price_bars import read_price
+from dividend_history import annual_totals, regular_dividends
 
 try:
     import requests
@@ -129,8 +131,87 @@ _PLAN_RESTRICTION_MARKERS = (
 )
 
 
+# ZERO_RESULT_REASON -> exit code. One `ZERO_RESULT_REASON=<code>` line goes to stderr when a
+# run ends with no stocks; an unknown reason falls back to exit 1. Same convention as
+# vcp-screener --universe-us (docs/dev/provider-contracts.md). The universe codes are specific
+# to the FMP-only company-screener path; the evaluation-stage codes also apply to --use-finviz
+# runs. FINVIZ pre-screen failures keep their existing ERROR exit 1.
+_ZERO_RESULT_REASONS = {
+    "universe_fetch_failed": 1,
+    "universe_empty": 1,
+    "universe_missing_required_field:symbol": 1,
+    "universe_missing_required_field:price": 1,
+    "universe_missing_required_field:lastAnnualDividend": 1,
+    "incomplete_evaluation": 1,
+    "all_candidates_rejected": 0,
+}
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
+
+def _usable_number(value) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _usable_revenue_history(statements) -> bool:
+    """Every observation consumed by the revenue growth decision must be measured."""
+    return len(statements) >= 4 and all(
+        isinstance(stmt, dict) and _usable_number(stmt.get("revenue")) for stmt in statements[:4]
+    )
+
+
+def _usable_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def explain_empty_universe(rows) -> Optional[str]:
+    """Reason code when the company-screener universe is unusable, else None.
+
+    Value-based: a field counts as present only if at least one row carries a usable value
+    for it, so a renamed or nulled column is told apart from rows the thresholds rejected.
+    """
+    if not isinstance(rows, list):
+        return "universe_fetch_failed"
+    if not rows:
+        return "universe_empty"
+    dict_rows = [r for r in rows if isinstance(r, dict)]
+    checks = (
+        ("symbol", lambda r: _usable_text(r.get("symbol"))),
+        ("price", lambda r: _usable_number(r.get("price"))),
+        ("lastAnnualDividend", lambda r: _usable_number(r.get("lastAnnualDividend"))),
+    )
+    for field, usable in checks:
+        if not any(usable(r) for r in dict_rows):
+            return f"universe_missing_required_field:{field}"
+    return None
+
+
+def explain_empty_screen(rows, incomplete: bool) -> str:
+    """Reason code for an FMP-only screen_stocks() that returned no candidates."""
+    reason = explain_empty_universe(rows)
+    if reason:
+        return reason
+    return "incomplete_evaluation" if incomplete else "all_candidates_rejected"
+
+
 class FMPPlanRestrictedError(RuntimeError):
-    """The FMP plan does not serve an endpoint this screen requires."""
+    """The FMP plan does not serve an endpoint this screen requires.
+
+    ``reason`` is the ZERO_RESULT_REASON code the CLI prints for it.
+    """
+
+    def __init__(self, message: str = "", reason: str = "incomplete_evaluation"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _is_plan_restriction(error: Optional[str]) -> bool:
@@ -181,24 +262,26 @@ class FMPClient(SharedFMPClient):
         # Symbols dropped at gate 2 because /stable/ratios is plan-restricted
         # (issue #777); read by screen_value_dividend_stocks after the call.
         self.plan_restricted_ratios_skipped = 0
-        universe = (
-            self._get(
-                "stock-screener",
-                {
-                    "marketCapMoreThan": market_cap_min,
-                    "exchange": "NASDAQ,NYSE",
-                    "limit": 10000,
-                },
-            )
-            or []
+        raw_universe = self._get(
+            "stock-screener",
+            {
+                "marketCapMoreThan": market_cap_min,
+                "exchange": "NASDAQ,NYSE",
+                "limit": 10000,
+            },
         )
+        # Read by screen_value_dividend_stocks to explain an empty result.
+        self.universe_rows = raw_universe if isinstance(raw_universe, list) else None
+        self.screen_incomplete = False
+        universe = self.universe_rows or []
 
         if not universe and _is_plan_restriction(self._last_error):
             raise FMPPlanRestrictedError(
                 "FMP plan does not include the stock screener endpoint required "
                 "for FMP-only screening (HTTP 402/403). Use --use-finviz, or "
                 "switch to an FMP plan that includes the screener. See "
-                "docs/en/getting-started.md#fmp-plans."
+                "docs/en/getting-started.md#fmp-plans.",
+                reason="universe_fetch_failed",
             )
 
         # Gate 1: dividend yield, estimated from screener fields (no extra calls).
@@ -206,8 +289,11 @@ class FMPClient(SharedFMPClient):
         for item in universe:
             if item.get("isEtf") or item.get("isFund"):
                 continue  # not an operating company; no statements to analyze
-            price = item.get("price") or 0
-            last_div = item.get("lastAnnualDividend") or 0
+            price = item.get("price")
+            last_div = item.get("lastAnnualDividend")
+            if not (_usable_number(price) and _usable_number(last_div)):
+                self.screen_incomplete = True
+                continue
             if price <= 0:
                 continue
             est_yield = (last_div / price) * 100
@@ -226,18 +312,21 @@ class FMPClient(SharedFMPClient):
         plan_restricted_ratios = 0
         for item in yield_candidates:
             if self.rate_limit_reached:
+                self.screen_incomplete = True
                 break
             symbol = item.get("symbol")
             if not symbol:
                 continue
             ratios = self._get(f"ratios/{symbol}", {"limit": 1})
-            if not (isinstance(ratios, list) and ratios):
+            first = ratios[0] if isinstance(ratios, list) and ratios else None
+            first = first if isinstance(first, dict) else {}
+            pe = first.get("priceToEarningsRatio")
+            pb = first.get("priceToBookRatio")
+            if not (_usable_number(pe) and _usable_number(pb)):
+                # No explicit P/E and P/B comparison for this symbol: it was not evaluated.
+                self.screen_incomplete = True
                 if _is_plan_restriction(self._last_error):
                     plan_restricted_ratios += 1
-                continue
-            pe = ratios[0].get("priceToEarningsRatio")
-            pb = ratios[0].get("priceToBookRatio")
-            if pe is None or pb is None:
                 continue
             if 0 < pe <= pe_max and 0 < pb <= pb_max:
                 item["pe"] = pe
@@ -300,6 +389,8 @@ class RSICalculator:
         Returns:
             RSI value (0-100) or None if insufficient data
         """
+        if type(period) is not int or period <= 0:
+            return None
         if len(prices) < period + 1:
             return None
         if any(read_price({"close": price}, "close") is None for price in prices):
@@ -321,16 +412,16 @@ class RSICalculator:
             avg_gain = (avg_gain * (period - 1) + gains[i]) / period
             avg_loss = (avg_loss * (period - 1) + losses[i]) / period
 
-        # Calculate RSI
+        # Calculate RSI. A series with no movement is undefined, not overbought.
         if avg_loss == 0:
-            return 100.0
+            return None if avg_gain == 0 else 100.0
 
         rs = avg_gain / avg_loss
         rsi = 100 - (100 / (1 + rs))
 
         if not math.isfinite(rsi):
             return None
-        return round(rsi, 1)
+        return round(rsi, 2)
 
 
 class StockAnalyzer:
@@ -443,65 +534,115 @@ class StockAnalyzer:
         return dips <= 1
 
     @staticmethod
+    def _cadence_window(rows, years_back: int, today):
+        """Select the (years_back + 1) payment-year window from regular rows.
+
+        Cadence is inferred from ex-date intervals only. FMP's per-row
+        ``frequency`` labels are inconsistent (a normal quarterly payment can
+        be tagged ``Irregular`` or ``Monthly``), so they never veto a cadence
+        the intervals support. Returns ``(selected, ppy)`` or ``None``.
+        """
+        if not rows or len(rows) < 2 or len({r[0] for r in rows}) != len(rows):
+            return None
+        gaps = [(rows[i][0] - rows[i - 1][0]).days for i in range(1, len(rows))]
+        typical = median(gaps[-27:])
+        candidates = [
+            ppy for ppy in (12, 4, 2, 1) if abs(typical - 365.25 / ppy) <= 0.2 * (365.25 / ppy)
+        ]
+        if len(candidates) != 1:
+            return None
+        ppy = candidates[0]
+        needed = ppy * (years_back + 1)
+        if len(rows) < needed:
+            return None
+        selected = rows[-needed:]
+        interval = 365.25 / ppy
+        selected_gaps = [
+            (selected[i][0] - selected[i - 1][0]).days for i in range(1, len(selected))
+        ]
+        if any(not 0.5 * interval <= gap <= 1.5 * interval for gap in selected_gaps):
+            return None
+        if any(
+            abs((selected[i + ppy][0] - selected[i][0]).days - 365.25) > 31
+            for i in range(len(selected) - ppy)
+        ):
+            # A semiannual payer can move its ex-dates while still paying twice
+            # in each calendar year (for example DEO's 2025/2026 date shift).
+            # Admit only full consecutive calendar buckets, corroborated by
+            # semiannual metadata; keep all interval and freshness guards.
+            if ppy != 2:
+                return None
+            first_year, last_year = selected[0][0].year, selected[-1][0].year
+            if last_year - first_year != years_back:
+                return None
+            for year in range(first_year, last_year + 1):
+                if sum(r[0].year == year for r in rows) != ppy:
+                    return None
+            for _, _, frequency in selected:
+                if isinstance(frequency, str):
+                    frequency = frequency.lower().replace("-", "").replace("_", "").replace(" ", "")
+                    if frequency not in {"semiannual", "2"}:
+                        return None
+                elif isinstance(frequency, bool) or frequency != 2:
+                    return None
+        if (today - selected[-1][0]).days > interval + min(31, interval / 2):
+            return None
+        return selected, ppy
+
+    @staticmethod
     def analyze_dividend_growth(
         dividend_history: list[dict],
         years_back: int = 3,
         as_of=None,
+        diagnostics: Optional[dict] = None,
     ) -> tuple[Optional[float], bool, Optional[float]]:
-        """Dividend growth (CAGR + consistency) on a trailing-twelve-month basis.
+        """Regular payment-year CAGR, consistency and latest annual cash sum.
 
-        Summing calendar years distorts the result mid-year (the current year is
-        incomplete) and lags a recent raise until year-end. Per standard
-        practice (e.g. Stockopedia / Simply Wall St measure DPS growth on a TTM
-        basis), dividends are summed over rolling 12-month windows: the current
-        TTM vs the TTM ending ``years_back`` years earlier. Future-dated
-        declarations (announced but not yet paid) are ignored. Returns
-        ``(cagr_pct, consistent, latest_ttm_dividend)``.
+        Annual buckets contain N regular payments at a cadence inferred from
+        ex-date intervals; fixed 365-day cuts must not produce four-versus-five
+        payment comparisons. If that check fails and the recent rows contain
+        ``Irregular``-labelled payments, retry once without them (treating them
+        as supplementals); ``diagnostics["supplementals_excluded"]`` records how
+        many rows were dropped when the retry is used. Otherwise fail closed.
         """
-        if not dividend_history or "historical" not in dividend_history:
-            return None, False, None
-
         from datetime import date as _date
 
         today = as_of or _date.today()
-
-        # Parse (date, amount); drop undated, non-positive, and future-dated.
-        parsed = []
-        for div in dividend_history["historical"]:
-            ds = div.get("date")
-            amt = div.get("dividend") or 0
-            if not ds or amt <= 0:
-                continue
-            try:
-                d = _date.fromisoformat(str(ds)[:10])
-            except ValueError:
-                continue
-            if d <= today:
-                parsed.append((d, amt))
-        if not parsed:
+        if isinstance(years_back, bool) or not isinstance(years_back, int) or years_back < 1:
             return None, False, None
-
-        # Need ~years_back+1 years of history for the oldest TTM window.
-        oldest = min(d for d, _ in parsed)
-        if (today - oldest).days < 365 * years_back:
+        rows = regular_dividends(dividend_history, today)
+        if not rows:
             return None, False, None
-
-        def ttm(end):
-            """Sum of dividends in the 365 days ending at ``end``."""
-            start = end - timedelta(days=365)
-            return sum(a for d, a in parsed if start < d <= end)
-
-        # Rolling-12m windows from years_back ago (oldest) to today (newest).
-        windows = [ttm(today - timedelta(days=365 * k)) for k in range(years_back, -1, -1)]
-        if windows[0] <= 0 or windows[-1] <= 0:
+        found = StockAnalyzer._cadence_window(rows, years_back, today)
+        if found is None:
+            irregular = {
+                r[0] for r in rows if isinstance(r[2], str) and r[2].strip().lower() == "irregular"
+            }
+            if any(r[0] in irregular for r in rows[-48:]):
+                found = StockAnalyzer._cadence_window(
+                    [r for r in rows if r[0] not in irregular],
+                    years_back,
+                    today,
+                )
+                if found is not None and diagnostics is not None:
+                    diagnostics["supplementals_excluded"] = len(irregular)
+        if found is None:
             return None, False, None
-
-        cagr = StockAnalyzer.calculate_cagr(windows[0], windows[-1], years_back)
-        # Consistency: each year's TTM >= 95% of the prior year's (no cuts).
+        selected, ppy = found
+        needed = len(selected)
+        try:
+            windows = [
+                math.fsum(r[1] for r in selected[i : i + ppy]) for i in range(0, needed, ppy)
+            ]
+            if any(not math.isfinite(v) or v <= 0 for v in windows):
+                return None, False, None
+            cagr = StockAnalyzer.calculate_cagr(windows[0], windows[-1], years_back)
+        except (OverflowError, ValueError):
+            return None, False, None
+        if cagr is None or not math.isfinite(cagr):
+            return None, False, None
         consistent = all(windows[i] >= windows[i - 1] * 0.95 for i in range(1, len(windows)))
-        latest_annual_dividend = windows[-1]
-
-        return cagr, consistent, latest_annual_dividend
+        return cagr, consistent, windows[-1]
 
     @staticmethod
     def analyze_revenue_growth(income_statements: list[dict]) -> tuple[bool, Optional[float]]:
@@ -509,7 +650,9 @@ class StockAnalyzer:
         if len(income_statements) < 4:
             return False, None
 
-        revenues = [stmt.get("revenue", 0) for stmt in income_statements[:4]]
+        if not _usable_revenue_history(income_statements):
+            return False, None
+        revenues = [stmt["revenue"] for stmt in income_statements[:4]]
         revenues.reverse()  # Oldest to newest
 
         positive_trend = StockAnalyzer.check_positive_trend(revenues)
@@ -739,26 +882,15 @@ class StockAnalyzer:
             "annual_dividends": {},
         }
 
-        if not dividend_history or "historical" not in dividend_history:
-            return result
-
-        dividends = dividend_history["historical"]
-        if len(dividends) < 4:
-            return result
-
         from datetime import date as _date
 
-        current_year = (as_of or _date.today()).year
-
-        # Calculate annual dividends over COMPLETE calendar years only. The
-        # current year is still in progress (and /stable also lists future-dated
-        # declarations), so including it understates the latest year and
-        # manufactures volatility / fake "cut" signals.
-        annual_dividends = {}
-        for div in dividends:
-            year = div.get("date", "")[:4]
-            if year and year.isdigit() and int(year) < current_year:
-                annual_dividends[year] = annual_dividends.get(year, 0) + (div.get("dividend") or 0)
+        rows = regular_dividends(dividend_history, as_of or _date.today(), completed_only=True)
+        if not rows:
+            return result
+        totals = annual_totals(rows)
+        if totals is None:
+            return result
+        annual_dividends = {str(year): amount for year, amount in totals.items()}
 
         if len(annual_dividends) < 3:
             return result
@@ -771,7 +903,7 @@ class StockAnalyzer:
 
         # Calculate volatility (coefficient of variation)
         if len(div_values) >= 2:
-            avg_div = sum(div_values) / len(div_values)
+            avg_div = sum(v / len(div_values) for v in div_values)
             if avg_div > 0:
                 max_div = max(div_values)
                 min_div = min(div_values)
@@ -789,7 +921,10 @@ class StockAnalyzer:
         years_of_growth = 0
         for i in range(1, len(div_values_oldest_first)):
             # Allow small decrease (5%) as "no cut"
-            if div_values_oldest_first[i] >= div_values_oldest_first[i - 1] * 0.95:
+            if (
+                int(years_oldest_first[i]) == int(years_oldest_first[i - 1]) + 1
+                and div_values_oldest_first[i] >= div_values_oldest_first[i - 1] * 0.95
+            ):
                 years_of_growth += 1
             else:
                 years_of_growth = 0  # Reset on dividend cut
@@ -938,7 +1073,7 @@ class StockAnalyzer:
 
         # ROE (Return on Equity)
         latest_metrics = key_metrics[0]
-        result["roe"] = latest_metrics.get("roe")
+        result["roe"] = StockAnalyzer._finite_amount(latest_metrics.get("roe"))
 
         # Profit Margin
         latest_income = income_statements[0]
@@ -960,6 +1095,53 @@ class StockAnalyzer:
         result["quality_score"] = round(score, 1)
 
         return result
+
+
+def _set_zero_reason(stats: Optional[dict], reason: str) -> None:
+    """Record why the run ended with no stocks, for the CLI to emit."""
+    if stats is not None:
+        stats["zero_result_reason"] = reason
+
+
+def _explain_no_candidates(client, finviz_mode: bool) -> str:
+    """Reason code for a run whose candidate stage produced no candidates."""
+    if finviz_mode:
+        return "incomplete_evaluation"  # every FINVIZ quote lookup came back empty
+    if not hasattr(client, "universe_rows"):
+        return "unknown"
+    return explain_empty_screen(client.universe_rows, client.screen_incomplete)
+
+
+def _decide(decided: set, symbol, ok: bool) -> None:
+    """Record that ``symbol`` was rejected by a named criterion on usable data."""
+    decided.update([symbol] if ok else [])
+
+
+def _well_formed_dividends(history) -> bool:
+    """True for usable eligible payments, including a valid empty history."""
+    rows = regular_dividends(history, date.today())
+    return rows is not None and annual_totals(rows) is not None
+
+
+def _record_empty_analysis(stats, results, client, expected: set, decided: set) -> None:
+    """After the analysis loop: record the reason code when no stock qualified.
+
+    A symbol counts as evaluated only if it reached an explicit threshold decision; any
+    expected symbol with neither a result nor a recorded rejection makes the run incomplete.
+    """
+    if results:
+        return
+    incomplete = bool(expected - decided) or getattr(client, "screen_incomplete", False)
+    reason = "incomplete_evaluation" if incomplete else "all_candidates_rejected"
+    _set_zero_reason(stats, reason)
+
+
+def _finish_empty_run(stats: dict) -> None:
+    """Emit the reason line for a run with no stocks; exit when its code is non-zero."""
+    print("\nNo stocks found matching all criteria.", file=sys.stderr)
+    code = _emit_zero_result(stats.get("zero_result_reason", "unknown"))
+    if code:
+        sys.exit(code)
 
 
 def screen_value_dividend_stocks(
@@ -986,6 +1168,10 @@ def screen_value_dividend_stocks(
     client = FMPClient(fmp_api_key)
     analyzer = StockAnalyzer()
     rsi_calc = RSICalculator()
+
+    # Symbols rejected by a named threshold on usable data. An empty run is a quiet day only
+    # if every candidate is in here; anything else was never really evaluated.
+    decided: set[str] = set()
 
     # Step 1: Get candidate list
     gate2_plan_gated = 0
@@ -1057,6 +1243,7 @@ def screen_value_dividend_stocks(
 
     if not candidates:
         print("No stocks found matching initial criteria", file=sys.stderr)
+        _set_zero_reason(stats, _explain_no_candidates(client, bool(finviz_symbols)))
         return []
 
     results = []
@@ -1153,14 +1340,17 @@ def screen_value_dividend_stocks(
         # Skip if insufficient data
         if len(income_stmts) < 4:
             print("  ⚠️  Insufficient income statement data", file=sys.stderr)
+            _decide(decided, symbol, isinstance(income_stmts, list) and bool(income_stmts))
             continue
 
         # Analyze dividend growth and get latest annual dividend
+        div_diagnostics: dict = {}
         div_cagr, div_consistent, annual_dividend = analyzer.analyze_dividend_growth(
-            dividend_history
+            dividend_history, diagnostics=div_diagnostics
         )
         if not div_cagr or div_cagr < 4.0:
             print("  ⚠️  Dividend CAGR < 4% (or no data)", file=sys.stderr)
+            _decide(decided, symbol, _well_formed_dividends(dividend_history))
             continue
 
         # Calculate actual dividend yield
@@ -1170,6 +1360,7 @@ def screen_value_dividend_stocks(
                 "  ⚠️  Cannot calculate dividend yield (price or dividend data missing)",
                 file=sys.stderr,
             )
+            _decide(decided, symbol, _usable_number(current_price))
             continue
 
         actual_dividend_yield = (annual_dividend / current_price) * 100
@@ -1177,18 +1368,21 @@ def screen_value_dividend_stocks(
         # Verify dividend yield >= 3.0%
         if actual_dividend_yield < 3.0:
             print(f"  ⚠️  Dividend yield {actual_dividend_yield:.2f}% < 3.0%", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         # Analyze revenue growth
         revenue_positive, revenue_cagr = analyzer.analyze_revenue_growth(income_stmts)
         if not revenue_positive:
-            print("  ⚠️  Revenue trend not positive", file=sys.stderr)
+            print("  ⚠️  Revenue trend not positive or unavailable", file=sys.stderr)
+            _decide(decided, symbol, _usable_revenue_history(income_stmts))
             continue
 
         # Analyze EPS growth
         eps_positive, eps_cagr = analyzer.analyze_eps_growth(income_stmts)
         if not eps_positive:
             print("  ⚠️  EPS trend not positive", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         # NEW: Check dividend stability - filter out highly volatile dividends
@@ -1200,6 +1394,7 @@ def screen_value_dividend_stocks(
                     f"  ⚠️  Dividend too volatile ({dividend_stability['volatility_pct']:.1f}%) and not consistently growing",
                     file=sys.stderr,
                 )
+                _decide(decided, symbol, True)
                 continue
 
         # Check if this is a REIT (uses different payout ratio calculation)
@@ -1230,6 +1425,8 @@ def screen_value_dividend_stocks(
         composite_score += 10 if financial_health["healthy"] else 0
         composite_score += quality["quality_score"] * 0.25  # Max 25 points from quality
 
+        # A null or non-numeric ROE is unknown, not zero (issue #961)
+        roe = StockAnalyzer._finite_amount(key_metrics[0].get("roe")) if key_metrics else None
         result = {
             "symbol": symbol,
             "company_name": company_name,
@@ -1238,10 +1435,16 @@ def screen_value_dividend_stocks(
             "price": stock.get("price", 0),
             "dividend_yield": round(actual_dividend_yield, 2),
             "annual_dividend": round(annual_dividend, 2),
+            "annual_dividend_basis": "regular_payment_year",
             "pe_ratio": stock.get("pe", 0),
             "pb_ratio": stock.get("priceToBook", 0),
             "rsi": rsi,
             "dividend_cagr_3y": round(div_cagr, 2),
+            **(
+                {"dividend_supplementals_excluded": div_diagnostics["supplementals_excluded"]}
+                if div_diagnostics.get("supplementals_excluded")
+                else {}
+            ),
             "dividend_consistent": div_consistent,
             "dividend_stable": dividend_stability["is_stable"],
             "dividend_growing": dividend_stability["is_growing"],
@@ -1273,7 +1476,7 @@ def screen_value_dividend_stocks(
             if financial_health["current_ratio"]
             else None,
             "financially_healthy": financial_health["healthy"],
-            "roe": round(key_metrics[0].get("roe", 0) * 100, 1) if key_metrics else None,
+            "roe": round(roe * 100, 1) if roe is not None else None,
             "profit_margin": round(quality["profit_margin"], 1)
             if quality["profit_margin"]
             else None,
@@ -1296,6 +1499,8 @@ def screen_value_dividend_stocks(
     plan_gated_skipped = len(plan_gated_symbols - {r["symbol"] for r in results}) + gate2_plan_gated
     if stats is not None:
         stats["plan_gated_skipped"] = plan_gated_skipped
+    expected = set(finviz_symbols or ()) or {c.get("symbol") for c in candidates}
+    _record_empty_analysis(stats, results, client, expected, decided)
     if not results and plan_gated_skipped:
         raise FMPPlanRestrictedError(
             "FMP plan does not include the per-symbol analysis endpoints "
@@ -1379,12 +1584,8 @@ Environment Variables:
         help="Use FINVIZ Elite API for pre-screening (recommended to reduce FMP API calls)",
     )
 
-    # Determine default output directory (project root logs/ folder)
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    # Navigate from .claude/skills/value-dividend-screener/scripts to project root
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(script_dir))))
-    logs_dir = os.path.join(project_root, "logs")
-    default_output = os.path.join(logs_dir, "dividend_screener_results.json")
+    # Reports belong to the caller's workspace, including when installed as a skill.
+    default_output = os.path.join("reports", "dividend_screener_results.json")
 
     parser.add_argument(
         "--output",
@@ -1454,9 +1655,10 @@ Environment Variables:
             max_candidates=args.max_candidates,
             stats=stats,
         )
-    except FMPPlanRestrictedError:
+    except FMPPlanRestrictedError as exc:
         # Keep the CLI boundary independent of exception/request text. The
         # library exception retains detailed endpoint/count diagnostics.
+        _emit_zero_result(exc.reason)
         print(
             "ERROR: FMP plan does not include the stock screener endpoint or a "
             "required per-symbol analysis endpoint (quotes, ratios, dividends, "
@@ -1468,8 +1670,8 @@ Environment Variables:
         sys.exit(1)
 
     if not results:
-        print("\nNo stocks found matching all criteria.", file=sys.stderr)
-        sys.exit(1)
+        _finish_empty_run(stats)
+        return  # quiet day (exit 0): nothing to write
 
     # Add metadata
     output_data = {
@@ -1494,14 +1696,20 @@ Environment Variables:
                 "quality_score": "max 25 points",
             },
             "total_results": len(results),
+            "annual_dividend_basis": "regular_payment_year",
         },
         "stocks": results,
     }
     if stats.get("plan_gated_skipped"):
         output_data["metadata"]["plan_gated_skipped"] = stats["plan_gated_skipped"]
 
+    print(
+        "Dividend basis: latest N regular payments at a validated annual cadence; "
+        "explicit specials and future ex-dates excluded (not a fixed-day TTM or forward dividend).",
+        file=sys.stderr,
+    )
     # Write to file
-    os.makedirs(os.path.dirname(args.output), exist_ok=True)
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(output_data, f, indent=2, ensure_ascii=False)
 

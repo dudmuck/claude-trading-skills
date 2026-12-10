@@ -18,7 +18,7 @@ Screen US equities for Stockbee-style selling-exhaustion hammer candidates. The 
 
 ## Prerequisites
 
-- FMP API key for live universe and historical OHLCV screening:
+- FMP API key for live universe and historical OHLCV screening. `--fmp-universe` calls the company screener, which the free FMP plan does not include (HTTP 402/403); use `--symbols`, `--universe-file` or `--prices-json` on the free plan, or a plan that includes the screener (see `docs/en/getting-started.md#fmp-plans`):
   ```bash
   export FMP_API_KEY=your_api_key_here
   ```
@@ -113,6 +113,22 @@ Use the output conservatively:
 
 - `stockbee_exhaustion_hammer_YYYY-MM-DD_HHMMSS.json` - Structured candidate list, metadata, thresholds, score components, and rejects
 - `stockbee_exhaustion_hammer_YYYY-MM-DD_HHMMSS.md` - Human-readable report grouped by rating/state
+
+Both reports carry an `evaluation_coverage` block (`docs/dev/evaluation-coverage-contract.md`).
+Read a zero-candidate result together with its `verdict`: only `complete` means
+every requested symbol reached a screening decision. Short price histories and
+fetch failures are listed under `not_evaluated_reasons`, not counted as
+rejections. A run where nothing could be evaluated still writes both reports,
+with verdict `not_evaluable` and exit 0, except under `--fmp-universe` (below).
+
+An `--fmp-universe` run that ends with no candidate prints one
+`ZERO_RESULT_REASON=<code>` line to stderr. Provider or data failures
+(`universe_fetch_failed`, `universe_empty`, `universe_missing_required_field:symbol`,
+`universe_all_filtered`, `incomplete_evaluation`) exit 1; the universe-stage codes
+stop before any report is written, and `incomplete_evaluation` still writes both
+reports. An ordinary quiet day (verdict `complete`, `no_exhaustion_hammer_candidates`)
+exits 0. `--symbols`, `--universe-file` and `--prices-json` runs keep exit 0 and print
+no code. See `docs/dev/provider-contracts.md`.
 
 ## Resources
 

@@ -26,7 +26,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -35,10 +35,18 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Ruff check
-        run: ruff check skills/ scripts/
+        run: ruff check .
 
       - name: Ruff format check
-        run: ruff format --check skills/ scripts/
+        run: ruff format --check .
+
+      - name: Complexity ratchet check (issue #925)
+        run: python3 scripts/check_complexity_ratchet.py
+
+      # Scoped, non-strict type check (issue #503). Paths and how to expand
+      # them live in [tool.mypy] in pyproject.toml; see docs/dev/type-checking.md.
+      - name: Mypy (scoped)
+        run: mypy
 
       # Use pyproject.toml config for skip/ignore-words-list
       - name: Codespell
@@ -58,7 +66,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -90,7 +98,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -116,7 +124,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -150,7 +158,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -190,7 +198,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -289,8 +297,11 @@ jobs:
       - name: Packaged skill drift check
         run: python3 scripts/check_package_drift_for_changed_skills.py
 
-      - name: FMP skill package drift check
-        run: python3 scripts/package_skills.py --check --skill pead-screener --skill earnings-trade-analyzer --skill ibd-distribution-day-monitor --skill vcp-screener --skill parabolic-short-trade-planner --skill ftd-detector --skill canslim-screener --skill macro-regime-detector --skill market-top-detector --skill us-undervalued-growth-screener --skill earnings-calendar --skill economic-calendar-fetcher --skill institutional-flow-tracker --skill cot-contrarian-detector --skill value-dividend-screener --skill dividend-growth-pullback-screener --skill kanchi-dividend-sop --skill stockbee-20pct-study --skill stockbee-episodic-pivot-analyzer --skill stockbee-exhaustion-hammer-screener --skill stockbee-momentum-burst-screener --skill stockbee-setup-fluency-trainer --skill pair-trade-screener --skill signal-postmortem --skill technical-analyst --skill downtrend-duration-analyzer --skill trader-memory-core --skill news-reaction-failure-analyzer --skill options-strategy-advisor --skill theme-detector
+      - name: Skill package drift check (all skills)
+        run: python3 scripts/package_skills.py --check
+
+      - name: Plugin skill copy drift check
+        run: python3 scripts/sync_plugin_skills.py --check
 
       # 5b. Dependency declaration check (offline, issue #330): every
       # executable skill must ship requirements.txt covering its imports.
@@ -334,7 +345,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -389,7 +400,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -433,7 +444,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
       - name: Sync locked project environment
@@ -461,7 +472,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: low
           fail-on-scopes: runtime, development, unknown
@@ -489,7 +500,7 @@ jobs:
           python-version: "3.13"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.10"
 

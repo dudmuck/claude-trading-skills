@@ -137,6 +137,7 @@ def render_fmp_client(cfg) -> str:
     text = text.replace("@@HIST_DAYS@@", str(cfg.hist_days))
     text = text.replace("@@RATE_LIMIT_DELAY@@", str(cfg.rate_limit_delay))
     text = text.replace("@@RATE_LIMIT_NOTE@@", cfg.rate_limit_note)
+    text = text.replace("@@TIMEOUT_SECONDS@@", str(cfg.timeout_seconds))
 
     const_block = "".join(f"    {name} = {literal}\n" for name, literal in cfg.class_constants)
     text = text.replace("@@CLASS_CONSTANTS@@\n", const_block + "\n")

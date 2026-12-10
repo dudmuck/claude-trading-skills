@@ -41,7 +41,7 @@ IBD Distribution Day Monitor automates the single most actionable signal in Will
 - Handles QQQ + SPY simultaneously and combines them with a TQQQ-weighted policy that escalates broad-market degradation.
 
 **Key capabilities:**
-- Distribution Day detection: close down at least 0.2% on higher volume, with explicit float epsilon at the boundary
+- Distribution Day detection: close down at least 0.2% on higher volume than the reference session (the previous session, or the last full session on an early-close day and the session after it), with explicit float epsilon at the boundary
 - 25-session expiration AND 5% invalidation tracked separately, with `removal_reason` recorded as `expired_25_sessions` or `invalidated_5pct_gain`
 - Display-vs-invalidation `high_since` separation: DD day's intraday high is shown but never used to invalidate the same DD
 - Configurable `invalidation_price_source`: `high` (conservative, default) or `close` (closing-price only)
@@ -56,7 +56,7 @@ IBD Distribution Day Monitor automates the single most actionable signal in Will
 
 ## 2. Prerequisites
 
-- **API Key:** [Financial Modeling Prep (FMP)](https://site.financialmodelingprep.com/developer/docs) — free tier (250 calls/day) is sufficient for daily QQQ + SPY runs.
+- **API Key:** [Financial Modeling Prep (FMP)](https://site.financialmodelingprep.com/developer/docs) — the call volume of a daily QQQ + SPY run is small, but on the free plan QQQ history can be refused (HTTP 402/403) while SPY works; the run then reports the symbol as plan-gated and a paid plan may be needed (see [FMP plans]({{ '/en/getting-started/' | relative_url }}#fmp-plans)).
 - **Python 3.9+:** Standard library plus `requests` (already installed) and `pyyaml` (already in `pyproject.toml` dependencies).
 - **No pandas dependency:** All OHLCV is processed as `list[dict]` for portability and speed.
 

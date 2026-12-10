@@ -19,7 +19,7 @@ generated: true
 
 | 合計 | 本番 | ベータ | 知識のみ | 実行可能 | テストあり | テストなし |
 |---:|---:|---:|---:|---:|---:|---:|
-| 78 | 65 | 13 | 3 | 75 | 75 | 0 |
+| 82 | 66 | 15 | 3 | 79 | 79 | 0 |
 
 ## テストカバレッジ
 
@@ -39,7 +39,7 @@ generated: true
 | FINVIZ | 4 |
 | ALPACA | 2 |
 | その他の外部プロバイダ | 8 |
-| オフライン（外部データなし） | 36 |
+| オフライン（外部データなし） | 40 |
 
 ## ベータパイプライン
 
@@ -47,6 +47,7 @@ generated: true
 |---|---:|
 | `adversarial-trade-debate` | not yet measured |
 | `crypto-regime-analyzer` | not yet measured |
+| `dividend-growth-ranker` | not yet measured |
 | `fxmacrodata-calendar` | not yet measured |
 | `manifoldbt-backtester` | not yet measured |
 | `mt5-robot-tester` | not yet measured |
@@ -58,6 +59,7 @@ generated: true
 | `stockbee-setup-fluency-trainer` | not yet measured |
 | `trade-performance-coach` | not yet measured |
 | `us-undervalued-growth-screener` | not yet measured |
+| `vcp-intraday-entry` | not yet measured |
 
 ## スキル別ステータス
 
@@ -74,6 +76,7 @@ generated: true
 | **Data Quality Checker** (`data-quality-checker`) | 本番 | はい | はい | 81.9% |
 | **Dealer Gamma Analyzer** (`dealer-gamma-analyzer`) | 本番 | はい | はい | not yet measured |
 | **Dividend Growth Pullback Screener** (`dividend-growth-pullback-screener`) | 本番 | はい | はい | 86.9% |
+| **Dividend Growth Ranker** (`dividend-growth-ranker`) | ベータ | はい | はい | not yet measured |
 | **Downtrend Duration Analyzer** (`downtrend-duration-analyzer`) | 本番 | はい | はい | 86.4% |
 | **Drawdown Circuit Breaker** (`drawdown-circuit-breaker`) | 本番 | はい | はい | 90.0% |
 | **Dual Axis Skill Reviewer** (`dual-axis-skill-reviewer`) | 本番 | はい | はい | 73.2% |
@@ -88,6 +91,7 @@ generated: true
 | **Edge Signal Aggregator** (`edge-signal-aggregator`) | 本番 | はい | はい | 79.3% |
 | **Edge Strategy Designer** (`edge-strategy-designer`) | 本番 | はい | はい | 99.3% |
 | **Edge Strategy Reviewer** (`edge-strategy-reviewer`) | 本番 | はい | はい | 92.0% |
+| **Exit Manager** (`exit-manager`) | 本番 | はい | はい | not yet measured |
 | **Exposure Coach** (`exposure-coach`) | 本番 | はい | はい | 86.8% |
 | **Finviz Screener** (`finviz-screener`) | 本番 | はい | はい | 97.7% |
 | **FTD Detector** (`ftd-detector`) | 本番 | はい | はい | 91.6% |
@@ -139,7 +143,9 @@ generated: true
 | **US Stock Analysis** (`us-stock-analysis`) | 本番 | いいえ | いいえ | not yet measured |
 | **US Undervalued Growth Screener** (`us-undervalued-growth-screener`) | ベータ | はい | はい | 81.0% |
 | **Value Dividend Screener** (`value-dividend-screener`) | 本番 | はい | はい | 88.1% |
+| **VCP Intraday Entry** (`vcp-intraday-entry`) | ベータ | はい | はい | not yet measured |
 | **VCP Screener** (`vcp-screener`) | 本番 | はい | はい | 84.0% |
+| **Volatility Target Sizer** (`volatility-target-sizer`) | その他 (experimental) | はい | はい | not yet measured |
 | **Weekly Performance Digest** (`weekly-performance-digest`) | 本番 | はい | はい | 94.6% |
 
 ## 入力証跡

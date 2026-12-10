@@ -82,7 +82,9 @@ IDEA / ENTRY_READY / ACTIVE / PARTIALLY_CLOSED → INVALIDATED
 
 ## 4. Quick Start
 
-Run from the repository root after installing the skill dependencies. Python examples use an existing thesis: replace `REPLACE_WITH_EXISTING_THESIS_ID` with its ID and adjust report paths/dates before lifecycle updates. For the historical sequence below, the initial thesis history must start on or before March 15, 2026; history timestamps must remain chronological. The launcher forwards store/ingest/review arguments and uses `uv run --project` when uv is available.
+Run from the repository root after installing the skill dependencies. Python examples use an existing thesis: replace `REPLACE_WITH_EXISTING_THESIS_ID` with its ID and adjust report paths/dates before lifecycle updates. For the historical sequence below, the initial thesis history must start on or before March 15, 2026; history timestamps must remain chronological. The launcher forwards store/ingest/review arguments and uses `uv run --project` when uv is available and the target belongs to a repository containing `pyproject.toml`.
+
+Plugin and extracted `.skill` installations use their adjacent scripts with the current Python interpreter, even when uv is on PATH. Install the skill's `requirements.txt` into that interpreter first; missing `jsonschema` or `PyYAML` returns exit 3 with installation guidance. Set `CLAUDE_TRADING_SKILLS_REPO` only when intentionally selecting another checkout's scripts and environment; an unrelated ancestor project is not used automatically.
 
 ```bash
 # Step 1: Register screener output as thesis
@@ -487,3 +489,11 @@ Each thesis is stored as a YAML file in `state/theses/`:
 
 **Worked example:**
 - `examples/workflows/trade-memory-loop/sample-run-full-path/` -- End-to-end Plan -> Trade -> Record -> Postmortem -> Backtest -> Journal sample run
+
+## Concurrent writers, index validation, and recovery
+
+All public thesis mutations and explicit `rebuild-index` use one advisory state-directory lock across read, fingerprint deduplication, validation and YAML/index writes. Threads and nested calls share the same lock; independent cooperating processes use POSIX flock or Windows byte-range locking. Directory aliases resolve to the same state path. Contention is bounded at 30 seconds and fails with an actionable error; wait for the other writer and retry. Leave the persistent `.lock` file in place: deleting or replacing it while writers run defeats coordination. The lock may create the directory/coordination file, but it does not repair business state implicitly.
+
+Existing corrupt JSON, unsupported index structure or non-mapping index entries are rejected before ordinary mutation writes a thesis YAML. Preserve the state directory, stop writers and use the explicit `store ... rebuild-index` recovery command after examining `doctor` output. Missing indexes retain the historical YAML fingerprint fallback; rebuild explicitly to restore lookup completeness. Doctor and rebuild accept already-stored legacy equity shorts for historical review/recovery, preserving their index visibility; new equity-short registration and unsupported accounting mutations remain prohibited.
+
+`doctor` takes the lock for existing writable directories to avoid observing a cooperating writer between its YAML and index replacements. It never creates a missing state directory; the CLI rejects a missing path. Read-only snapshots, including locations that reject coordination-file access, are inspected without taking a file lock or creating coordination metadata. Keep those snapshots stable during inspection. A busy writable lock and unrelated I/O failures still surface as errors. Individual files remain atomically replaced. This is local coordination among callers using this API, not a multi-file transaction or a crash/disk-failure rollback guarantee. Manual editors and other writers bypassing the API must not run concurrently; network/distributed filesystem lock behavior is outside this contract. After an interrupted save, inspect doctor and rebuild explicitly. No live account/API action is introduced.

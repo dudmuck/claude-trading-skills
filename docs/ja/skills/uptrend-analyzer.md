@@ -32,6 +32,10 @@ Montyのアップトレンド比率ダッシュボードのデータを使用し
 
 MontyのアップトレンドダッシュボードのCSVデータを取得し、マーケットブレッドスと市場環境を診断するスキルです。5つのコンポーネントスコアと複合スコア（0-100）を計算し、エクスポージャーガイダンス（Full/Normal/Reduced/Defensive/Preservation）を提供します。
 
+### 活用事例: Uptrend Ratio Dashboard
+
+[Uptrend Ratio Dashboard](https://uptrend-dashboard.streamlit.app) は、このスキルが分析するデータの元になっているダッシュボードです。市場全体と11セクターそれぞれのアップトレンド比率を公開しています。最新の数値を確かめて、スキルのレポートと見比べるのに使えます。
+
 ---
 
 ## 2. 使用タイミング
@@ -89,6 +93,14 @@ python3 skills/uptrend-analyzer/scripts/uptrend_analyzer.py
 - エクスポージャーガイダンス（Full/Normal/Reduced/Defensive/Preservation）
 - 最も強い/弱いセクターを示すセクターヒートマップ
 - 主要なモメンタムとローテーションのシグナル
+
+### Phase 3: 評価カバレッジの確認
+
+JSONには、宣言された12ワークシート（`all` と11セクター）に対する schema
+1.0 の `evaluation_coverage` ブロック（#711）が含まれます。Markdownは複合スコアの
+横に評価済み / 全件数を表示します。`partial` または `not_evaluable` の場合、
+一部のワークシートが欠落または使用不能で、その入力を消費するコンポーネントは
+文書化された中立デフォルトを使用しているため、複合スコアは完全な評価ではありません。
 
 ---
 

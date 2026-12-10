@@ -28,7 +28,7 @@ Phase 1 supports single-ticker theses: dividend_income, growth_momentum, mean_re
 
 ### How to invoke the CLI
 
-Use the stdlib-only launcher `trader_memory_cli.py` for all CLI work. It transparently routes through `uv run --project <repo>` when `uv` is available, so the repo's pinned `jsonschema` is reachable even from a foreign cwd or from `python3` with no global `jsonschema` (e.g. cron / Hermes profile runs):
+Use the stdlib-only launcher `trader_memory_cli.py` for all CLI work. In a repository checkout with `pyproject.toml`, it routes through `uv run --project <repo>` when `uv` is available, so project dependencies are reachable even from a foreign cwd (e.g. cron / Hermes profile runs). A plugin or extracted `.skill` uses its adjacent scripts with the current Python interpreter; having `uv` on PATH does not switch it into an unrelated project:
 
 ```bash
 # From inside the repo
@@ -42,15 +42,13 @@ python3 "$CLAUDE_TRADING_SKILLS_REPO/skills/trader-memory-core/scripts/trader_me
 
 Subcommands: `store` → `thesis_store.py`, `ingest` → `thesis_ingest.py`, `review` → `thesis_review.py`. Everything after the subcommand is forwarded verbatim, so existing argument flags (`--state-dir`, `transition`, `open-position`, etc.) work unchanged.
 
-If the launcher reports that `jsonschema` is not importable AND `uv` is not on `PATH`, the actionable fixes (in priority order) are:
+For a plugin or extracted `.skill`, install its `requirements.txt` into the Python interpreter used to invoke the launcher. The direct-interpreter path checks both `jsonschema` and `PyYAML`; missing dependencies return exit 3 with installation guidance. For example:
 
-1. Install `uv` (https://docs.astral.sh/uv/) and re-run the launcher.
-2. Install the project's dependencies into the current interpreter:
-   ```bash
-   uv pip install -e /path/to/claude-trading-skills
-   # or, as a last resort:
-   python3 -m pip install jsonschema
-   ```
+```bash
+python3 -m pip install -r /path/to/trader-memory-core/requirements.txt
+```
+
+To use a repository environment instead, install `uv` (https://docs.astral.sh/uv/) and set `CLAUDE_TRADING_SKILLS_REPO` to a checkout containing `pyproject.toml`. This explicit override selects that repository's target scripts. Without uv, the launcher checks dependencies and uses the current interpreter.
 
 Do **not** treat the thesis store as unavailable and do **not** mutate `state/theses/*.yaml` by hand to work around a missing dependency — schema validation is part of thesis state integrity.
 
@@ -451,3 +449,11 @@ thesis_store.validate_thesis(thesis)
 - `references/field_mapping.md` — Source skill → canonical field mapping
 - `schemas/thesis.schema.json` — JSON Schema for thesis validation
 - `../../examples/workflows/trade-memory-loop/sample-run-full-path/` — Worked end-to-end Plan → Trade → Record → Postmortem → Backtest → Journal example
+
+## Concurrent writers, index validation, and recovery
+
+All public thesis mutations and explicit `rebuild-index` use one advisory state-directory lock across read, fingerprint deduplication, validation and YAML/index writes. Threads and nested calls share the same lock; independent cooperating processes use POSIX flock or Windows byte-range locking. Directory aliases resolve to the same state path. Contention is bounded at 30 seconds and fails with an actionable error; wait for the other writer and retry. Leave the persistent `.lock` file in place: deleting or replacing it while writers run defeats coordination. The lock may create the directory/coordination file, but it does not repair business state implicitly.
+
+Existing corrupt JSON, unsupported index structure or non-mapping index entries are rejected before ordinary mutation writes a thesis YAML. Preserve the state directory, stop writers and use the explicit `store ... rebuild-index` recovery command after examining `doctor` output. Missing indexes retain the historical YAML fingerprint fallback; rebuild explicitly to restore lookup completeness. Doctor and rebuild accept already-stored legacy equity shorts for historical review/recovery, preserving their index visibility; new equity-short registration and unsupported accounting mutations remain prohibited.
+
+`doctor` takes the lock for existing writable directories to avoid observing a cooperating writer between its YAML and index replacements. It never creates a missing state directory; the CLI rejects a missing path. Read-only snapshots, including locations that reject coordination-file access, are inspected without taking a file lock or creating coordination metadata. Keep those snapshots stable during inspection. A busy writable lock and unrelated I/O failures still surface as errors. Individual files remain atomically replaced. This is local coordination among callers using this API, not a multi-file transaction or a crash/disk-failure rollback guarantee. Manual editors and other writers bypassing the API must not run concurrently; network/distributed filesystem lock behavior is outside this contract. After an interrupted save, inspect doctor and rebuild explicitly. No live account/API action is introduced.

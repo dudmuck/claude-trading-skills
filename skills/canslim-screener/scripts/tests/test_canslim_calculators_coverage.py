@@ -39,6 +39,7 @@ from calculators.supply_demand_calculator import (
     interpret_supply_demand,
     score_supply_demand,
 )
+from scorer import check_minimum_thresholds_phase3
 
 # ---------------------------------------------------------------- C component
 
@@ -119,6 +120,116 @@ class TestEarningsCalculator:
         result = calculate_quarterly_growth(stmts)
         assert result["latest_qtr_eps_growth"] == 0
         assert result["score"] == 0
+
+    def test_narrowing_quarterly_loss_scores_zero_and_fails_threshold(self):
+        """Unprofitable company (-$1.00 -> -$0.40) must score 0, not 100 (#950)."""
+        stmts = _quarters(-0.4, -1.0, 125.0, 100.0)
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert result["latest_eps"] == -0.4
+        assert result["year_ago_eps"] == -1.0
+        assert result["error"] is None
+        assert result["quality_warning"] is None
+        assert result["interpretation"].startswith("Weak")
+
+        thresh = check_minimum_thresholds_phase3(result["score"], 50, 80, 80, 80, 80, 80)
+        assert thresh["passes_all"] is False
+        assert "C" in thresh["failed_components"]
+
+    def test_loss_to_breakeven_scores_zero(self):
+        """Loss narrowing to $0.00 is still non-positive EPS and must score 0 (#950)."""
+        stmts = _quarters(0.0, -1.0, 125.0, 100.0)
+        stmts[0]["epsdiluted"] = 0.0
+        stmts[4]["epsdiluted"] = -1.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert result["latest_eps"] == 0.0
+        assert result["year_ago_eps"] == -1.0
+        assert result["error"] is None
+
+    def test_widening_quarterly_loss_scores_zero(self):
+        """Widening loss (-$0.50 -> -$1.00) must score 0 with undefined growth (#950)."""
+        result = calculate_quarterly_growth(_quarters(-1.0, -0.5, 130.0, 100.0))
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert result["error"] is None
+
+    def test_breakeven_to_profit_turnaround_preserves_zero_eps_field(self):
+        """Standard FMP payload with eps=0.0, epsdiluted=0.0 must reach turnaround branch (#950)."""
+        stmts = _quarters(0.5, 0.0, 130.0, 100.0)
+        stmts[0]["epsdiluted"] = 0.5
+        stmts[4]["epsdiluted"] = 0.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["year_ago_eps"] == 0.0
+        assert result["latest_eps"] == 0.5
+        assert result["latest_qtr_eps_growth"] == 999.9
+        assert result["score"] == 100
+        assert result["quality_warning"] is None
+        assert result["error"] is None
+
+    def test_breakeven_to_profit_turnaround_skips_buyback_quality_warning(self):
+        """Sentinel 999.9 turnaround growth must not trigger buyback quality warning (#950)."""
+        stmts = _quarters(0.5, 0.0, 300.0, 100.0)
+        stmts[0]["epsdiluted"] = 0.5
+        stmts[4]["epsdiluted"] = 0.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 100
+        assert result["latest_qtr_eps_growth"] == 999.9
+        assert result["latest_qtr_revenue_growth"] == 200.0
+        assert result["quality_warning"] is None
+
+    def test_empty_string_primary_eps_falls_back_to_numeric_epsdiluted(self):
+        """Empty string primary EPS must fall back to numeric epsdiluted, not raise TypeError (#950)."""
+        stmts = _quarters("", 1.0, 130.0, 100.0)
+        stmts[0]["epsdiluted"] = 1.40
+        result = calculate_quarterly_growth(stmts)
+        assert result["latest_eps"] == 1.40
+        assert result["latest_qtr_eps_growth"] == 40.0
+        assert result["score"] == 80
+        assert result["error"] is None
+
+        all_blank = _quarters("", 1.0, 130.0, 100.0)
+        all_blank[0]["epsdiluted"] = ""
+        missing = calculate_quarterly_growth(all_blank)
+        assert missing["score"] == 0
+        assert missing["error"] == "EPS data missing or invalid"
+
+    def test_profit_to_breakeven_preserves_zero_latest_eps(self):
+        """Profit dropping to $0.00 must compute -100.0%, not missing EPS (#950)."""
+        stmts = _quarters(0.0, 1.0, 100.0, 100.0)
+        stmts[0]["epsdiluted"] = 0.0
+        stmts[4]["epsdiluted"] = 1.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["latest_eps"] == 0.0
+        assert result["year_ago_eps"] == 1.0
+        assert result["latest_qtr_eps_growth"] == -100.0
+        assert result["score"] == 0
+        assert result["error"] is None
+
+    def test_zero_primary_eps_does_not_fall_through_to_epsdiluted(self):
+        """A valid eps=0.0 must not silently fall through to epsdiluted (#950)."""
+        stmts = _quarters(0.0, 1.0, 100.0, 100.0)
+        stmts[0]["epsdiluted"] = -0.05
+        stmts[4]["epsdiluted"] = 1.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["latest_eps"] == 0.0
+        assert result["latest_qtr_eps_growth"] == -100.0
+        assert result["score"] == 0
+        assert result["error"] is None
+
+    def test_breakeven_to_loss_scores_zero(self):
+        """Breakeven ($0.00) turning into a loss (-$0.25) must score 0 (#950)."""
+        stmts = _quarters(-0.25, 0.0, 130.0, 100.0)
+        stmts[0]["epsdiluted"] = -0.25
+        stmts[4]["epsdiluted"] = 0.0
+        result = calculate_quarterly_growth(stmts)
+        assert result["latest_eps"] == -0.25
+        assert result["year_ago_eps"] == 0.0
+        assert result["latest_qtr_eps_growth"] is None
+        assert result["score"] == 0
+        assert result["error"] is None
 
     def test_quality_warning_when_revenue_lags(self):
         result = calculate_quarterly_growth(_quarters(1.5, 1.0, 105.0, 100.0))
@@ -255,10 +366,11 @@ class TestGrowthCalculator:
         stmts = _annual([2.0, 2.0, 3.0, 1.0], [0, 0, 0, 0])
         result = calculate_annual_growth(stmts)
         assert result["stability"] == "erratic"
-        assert result["revenue_cagr_3yr"] == 0
+        assert result["revenue_cagr_3yr"] is None
         assert result["eps_cagr_3yr"] == pytest.approx(26.0, abs=0.1)
-        # base 50, revenue 0 < 13 -> int(40.0), no stability bonus
-        assert result["score"] == 40
+        # Undefined zero-denominator revenue CAGR cannot justify a penalty.
+        assert result["score"] == 50
+        assert result["error"] == "Revenue validation unavailable"
 
     def test_alternate_eps_key_epsdiluted(self):
         stmts = [
@@ -340,12 +452,12 @@ class TestNewHighsCalculator:
         assert "with volume breakout" in result["interpretation"]
         assert result["error"] is None
 
-    def test_no_volume_info_no_breakout(self):
+    def test_no_volume_info_is_unavailable(self):
         result = calculate_newness({"price": 90.0, "yearHigh": 100.0})
-        assert result["breakout_detected"] is False
+        assert result["breakout_detected"] is None
         assert result["volume_ratio"] is None
-        assert result["score"] == 60  # within 15% of high
-        assert result["interpretation"].startswith("Acceptable")
+        assert result["score"] == 0
+        assert result["error"] == "Current volume unavailable"
 
     def test_volume_below_threshold_is_not_breakout(self):
         quote = {"price": 100.0, "yearHigh": 100.0, "volume": 1_400_000, "avgVolume": 1_000_000}
@@ -977,9 +1089,18 @@ class TestInstitutionalCalculator:
         assert "Superinvestors: A, B +2 more" in text
 
 
-def test_zero_eps_in_annual_growth_is_reported_as_missing():
-    """Pin: a literal 0 EPS is falsy, so it is reported as missing rather than non-positive."""
+def test_zero_eps_in_annual_growth_is_a_measured_rejection():
+    """A measured zero keeps the rejection score without becoming missing evidence."""
     stmts = _annual([8, 4, 0, 1])
     result = calculate_annual_growth(stmts)
     assert result["score"] == 0
-    assert result["error"] == "Missing EPS data for year 2022-12-31"
+    assert result["error"] == "Negative or zero EPS in year 2022-12-31 - cannot calculate CAGR"
+
+
+@pytest.mark.parametrize("primary", [None, "", False, []])
+def test_annual_empty_primary_eps_keeps_diluted_fallback(primary):
+    stmts = _annual([8, 4, 2, 1])
+    expected = calculate_annual_growth(stmts)
+    stmts[0]["eps"] = primary
+    stmts[0]["epsdiluted"] = 8
+    assert calculate_annual_growth(stmts) == expected

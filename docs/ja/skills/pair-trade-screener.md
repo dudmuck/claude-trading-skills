@@ -178,10 +178,10 @@ python3 skills/pair-trade-screener/scripts/find_pairs.py \
 Beta = Covariance(A, B) / Variance(B)
 ```
 
-ベータはヘッジ比率を示す:
-- Beta = 1.0: 同額のドル金額
-- Beta = 1.5: Aの$1.00に対してBは$1.50
-- Beta = 0.8: Aの$1.00に対してBは$0.80
+ベータは価格水準OLS（`Price_A = alpha + Beta × Price_B`）による株数ヘッジ比率を示す:
+- Beta = 1.0: 銘柄A 1株に対して銘柄B 1株
+- Beta = 1.5: 銘柄A 1株に対して銘柄B 1.5株（金額比 = `Beta × Price_B / Price_A`）
+- Beta = 0.8: 銘柄A 1株に対して銘柄B 0.8株（金額比 = `Beta × Price_B / Price_A`）
 
 ### ステップ4: 共和分検定
 
@@ -286,14 +286,16 @@ Z-Score = (Current_Spread - Mean_Spread) / Std_Dev_Spread
 ペア（銘柄A、銘柄B）でベータ = β の場合:
 
 ```
-ポートフォリオサイズ = $10,000をこのペアに配分する場合:
-- 銘柄Aを$5,000ロング
-- 銘柄Bを$5,000 × β ショート
+総配分 = $10,000をこのペアに配分する場合（Spread = Price_A - β × Price_B）:
+- 銘柄Aの株数: n_A = $10,000 / (Price_A + β × Price_B)
+- 銘柄Bの株数: n_B = β × n_A
+- 銘柄Aの想定元本: n_A × Price_A
+- 銘柄Bの想定元本: n_B × Price_B（= Aの想定元本 × β × Price_B / Price_A）
 
-例 (β = 1.2):
-- 銘柄Aを$5,000ロング
-- 銘柄Bを$6,000ショート
-→ マーケットニュートラル、ベータ = 0
+例 (Price_A = $120, Price_B = $100, β = 1.2):
+- 銘柄Aを$5,000ロング（41.67株）
+- 銘柄Bを$5,000ショート（50.00株 = 1.2 × 41.67株）
+→ スプレッド中立、総想定元本 = $10,000
 ```
 
 **ポジションサイジングの考慮事項:**
@@ -324,6 +326,14 @@ pair_trade_analysis_[SECTOR]_[YYYY-MM-DD].md
 ```
 
 ---
+
+### 追加の CLI オプション
+
+- `find_pairs.py --symbols A,B,C`: 銘柄シンボルのカンマ区切りリストです。`--sector` の代わりに使います。
+- `uv run --with 'statsmodels>=0.14,<0.15' python ...`: 例では statsmodels を使えるようにするため `uv run --with` 経由でスクリプトを実行します。`--with` は `uv` のオプションで、スクリプトのフラグではありません。
+
+結果が空で終わった実行は、stderr に `ZERO_RESULT_REASON=<code>` を 1 行出力します。終了コード 1 はデータの問題です。終了コード 0 の `no_cointegrated_pairs` は、全銘柄の価格履歴を取得できたうえで共和分ペアが無かったことを示します。
+
 
 ## 6. リソース
 

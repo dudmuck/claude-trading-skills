@@ -31,7 +31,13 @@ import yaml  # type: ignore
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from _market_calendar import (
+    CalendarDependencyMissingError,
+    CalendarUnavailableError,
+    previous_full_session_index,
+)
 from data_loader import (
+    FMPPlanRestrictedError,
     build_fmp_client,
     coerce_close,
     fetch_ohlcv,
@@ -49,6 +55,7 @@ from math_utils import calc_ema, calc_sma  # noqa: E402
 from models import DDRecord, DistributionDayRule, IndexResult, RiskThresholds  # noqa: E402
 from report_generator import write_json, write_markdown  # noqa: E402
 from risk_classifier import classify_risk, combine_index_risks  # noqa: E402
+from session_sequence import SessionSequenceError, normalize_sessions  # noqa: E402
 
 SKILL_ID = "ibd-distribution-day-monitor"
 REPORT_PREFIX = "ibd_distribution_day_monitor"
@@ -221,23 +228,36 @@ def _today_dict(effective_history: list[dict], records: list[DDRecord]) -> dict:
         return {}
     today = effective_history[0]
     yesterday = effective_history[1] if len(effective_history) > 1 else None
+    reference = None
+    reference_basis = "unavailable"
+    if yesterday is not None:
+        session_dates = [row.get("date") for row in effective_history]
+        reference_idx, reference_basis = previous_full_session_index(
+            "XNYS", session_dates, 0, order="most_recent_first"
+        )
+        if reference_idx is not None:
+            reference = effective_history[reference_idx]
     pct_change = None
     volume_change_pct = None
     if yesterday and today.get("close") and yesterday.get("close"):
         pct_change = today["close"] / yesterday["close"] - 1
         if not math.isfinite(pct_change):
             pct_change = None
-    if yesterday and today.get("volume") and yesterday.get("volume"):
-        volume_change_pct = today["volume"] / yesterday["volume"] - 1
-    return {
+    if reference and today.get("volume") and reference.get("volume"):
+        volume_change_pct = today["volume"] / reference["volume"] - 1
+    result = {
         "date": today.get("date"),
         "close": today.get("close"),
         "previous_close": yesterday.get("close") if yesterday else None,
         "pct_change": pct_change,
         "volume": today.get("volume"),
-        "previous_volume": yesterday.get("volume") if yesterday else None,
+        "previous_volume": reference.get("volume") if reference else None,
         "volume_change_pct": volume_change_pct,
     }
+    if reference is not None and reference_basis == "previous_full_session":
+        result["volume_reference"] = reference_basis
+        result["volume_reference_date"] = reference.get("date")
+    return result
 
 
 def _build_explanation(symbol: str, d5: int, d15: int, d25: int, risk: str, today_dd: bool) -> str:
@@ -259,6 +279,33 @@ def _build_cluster_state(d5: int, d15: int, d25: int) -> dict:
     }
 
 
+def _dedupe_flags(
+    dropped: list[dict], sessions: int, required_min: int, audit_flags: list[str]
+) -> list[str]:
+    """Flags for dropped duplicates; the lookback minimum is rechecked after the drop."""
+    if not dropped:
+        return []
+    flags = ["duplicate_sessions_dropped"]
+    if sessions < required_min and "insufficient_lookback" not in audit_flags:
+        flags.append("insufficient_lookback")
+    return flags
+
+
+def _mark_unavailable(
+    symbol: str,
+    reason: str,
+    flag: str,
+    exc: Exception,
+    symbols_unavailable: list[dict],
+    audit_flags: list[str],
+) -> None:
+    """Record a symbol that cannot be evaluated, its audit flag and a warning."""
+    symbols_unavailable.append({"symbol": symbol, "reason": reason, "detail": str(exc)})
+    if flag not in audit_flags:
+        audit_flags.append(flag)
+    print(f"WARNING: {symbol} cannot be evaluated: {exc}", file=sys.stderr)
+
+
 def analyze_index(
     symbol: str,
     benchmark_name: str,
@@ -272,6 +319,16 @@ def analyze_index(
     required_min = _required_min_sessions(config, rule)
     effective_history, hist_audit = prepare_effective_history(history, as_of, required_min)
     audit_flags = list(hist_audit.get("audit_flags", []))
+    # One bar per trading day (#921): drop exact duplicates, reject ambiguous sequences.
+    effective_history, sequence = normalize_sessions(effective_history)
+    if sequence["error"]:
+        raise SessionSequenceError(sequence["error"])
+    sequence_skipped = [
+        {"date": d, "reason": "duplicate_session_dropped"} for d in sequence["dropped_duplicates"]
+    ]
+    audit_flags.extend(
+        _dedupe_flags(sequence_skipped, len(effective_history), required_min, audit_flags)
+    )
     quality_flags, quality_skipped = validate_history_quality(effective_history)
     audit_flags.extend(quality_flags)
     effective_history = normalize_history(effective_history)
@@ -280,7 +337,7 @@ def analyze_index(
 
     raw_records, skipped = detect_distribution_days(effective_history, rule)
     records = enrich_records(raw_records, effective_history, rule)
-    skipped = quality_skipped + skipped
+    skipped = sequence_skipped + quality_skipped + skipped
     for i, row in enumerate(effective_history[:-1]):
         close, previous = row["close"], effective_history[i + 1]["close"]
         if close is not None and previous is not None and not math.isfinite(close / previous - 1):
@@ -464,26 +521,58 @@ def main(argv: list[str] | None = None) -> int:
     index_results: list[IndexResult] = []
     as_of_resolved: str | None = args.as_of
     incomplete_price_evidence = False
+    symbols_unavailable: list[dict] = []
 
     for entry in indexes_cfg:
         symbol = entry["symbol"]
         benchmark = entry.get("benchmark_name") or f"{symbol} Proxy"
-        history, fetch_audit = fetch_ohlcv(client, symbol, days=lookback + 5)
+        try:
+            history, fetch_audit = fetch_ohlcv(client, symbol, days=lookback + 5)
+        except FMPPlanRestrictedError as exc:
+            _mark_unavailable(
+                symbol,
+                "plan_gated",
+                "plan_gated_symbols",
+                exc,
+                symbols_unavailable,
+                aggregate_audit_flags,
+            )
+            continue
         # Effective-history quality is audited by analyze_index after as-of slicing.
         if not history:
             aggregate_audit_flags.extend(fetch_audit.get("audit_flags", []))
             continue
+
+        try:
+            result, idx_flags = analyze_index(
+                symbol=symbol,
+                benchmark_name=benchmark,
+                history=history,
+                config=config,
+                rule=rule,
+                thresholds=thresholds,
+                as_of=args.as_of,
+            )
+        except SessionSequenceError as exc:
+            # One bar per trading day (#921): an unresolvable history is unavailable.
+            _mark_unavailable(
+                symbol,
+                "session_sequence_error",
+                "session_sequence_error",
+                exc,
+                symbols_unavailable,
+                aggregate_audit_flags,
+            )
+            incomplete_price_evidence = True
+            continue
+        except CalendarDependencyMissingError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        except CalendarUnavailableError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         symbols_loaded.append(symbol)
 
-        result, idx_flags = analyze_index(
-            symbol=symbol,
-            benchmark_name=benchmark,
-            history=history,
-            config=config,
-            rule=rule,
-            thresholds=thresholds,
-            as_of=args.as_of,
-        )
         # Normalization replaces invalid prices with None. Restore the original
         # safe reason only for dates already present in the effective analysis.
         invalid_close_dates = {
@@ -544,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
         "lookback_days": lookback,
         "symbols_requested": [i["symbol"] for i in indexes_cfg],
         "symbols_loaded": symbols_loaded,
+        "symbols_unavailable": symbols_unavailable,
         "instrument_identity": indexes_cfg,
         "skipped_sessions": skipped_sessions_all,
         "audit_flags": sorted(set(aggregate_audit_flags)),

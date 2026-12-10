@@ -273,6 +273,15 @@ Stocks ranked by composite score. Top scorers combine exceptional dividend growt
 - Lower dividend growth: `--min-div-growth 10.0` (still excellent growth)
 - Lower minimum yield: `--min-yield 1.0` (capture more growth stocks)
 
+A run with no qualified stocks prints one `ZERO_RESULT_REASON=<code>` line to stderr after the
+empty reports are written. Exit 0 with `all_candidates_rejected` means every candidate was
+evaluated and rejected by the criteria (a quiet day). Exit 1 means a data failure ended the run
+empty: `universe_fetch_failed`, `universe_empty`,
+`universe_missing_required_field:<symbol|price>` (FMP-only mode) or `incomplete_evaluation` (a
+some candidate never reached an explicit threshold rejection: a failed, empty or wrongly shaped response, a rate limit, or a FINVIZ symbol without a usable quote).
+A plan-restricted endpoint exits 1 with the code of the stage that failed. The FINVIZ pre-screen
+failure keeps its existing ERROR and exit 1. See `docs/dev/provider-contracts.md`.
+
 ### API Rate Limit Reached
 
 **FMP Free Tier Limits:**
@@ -376,3 +385,11 @@ stable request does not fall back to retired v3 URLs. The shared client masks ra
 and URL-encoded key echoes, retries malformed JSON once, and retries a 429 once
 with a 60-second wait before stopping on a repeated rate limit. FINVIZ, where
 used, remains a separate client.
+
+## Regular dividend eligibility and annual basis
+
+Exclude explicitly special, supplemental, one-time and extra payments identified by label/frequency; do not infer specials from a large ordinary raise. Ignore future ex-dates before consuming amounts. Missing, boolean, nonnumeric, non-finite or non-positive eligible regular amounts make the analysis unavailable rather than silently becoming zero. Provider completeness, split/FX adjustment and unlabelled special detection are not certified here.
+
+Use the latest four consecutive available completed calendar years for the three-year CAGR and annual yield numerator. Exclude every year at or after the evaluation year, including future declarations; do not compress missing years into a three-year interval or a continuous growth streak. Current-year partial cash is not an annual total. An optional Python `as_of` date makes historical tests deterministic; the CLI keeps its current-date behavior. The latest available year is not proof of freshness or complete provider history.
+
+Read `annual_dividend_basis` in result rows and JSON metadata (`regular_completed_calendar_year`). The Markdown report explains the completed-calendar-year basis.

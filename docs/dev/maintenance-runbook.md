@@ -202,7 +202,7 @@ python3 scripts/install_launchd.py --load
 
 `--load` bootstraps into the current user's GUI domain on macOS; it does not
 stop/restart existing services or run scoring immediately. It requires a logged-in
-GUI session. Already loaded services are skipped, so rerunning `--load` adds
+GUI session. Already loaded services are listed as skipped, so rerunning `--load` adds
 missing services without interrupting existing jobs. Some earlier services may
 have loaded before a later bootstrap failure; inspect `launchctl print` for each
 exact label.
@@ -430,7 +430,8 @@ python3 scripts/job_monitor.py --check-heartbeat --project-root .
 ```
 
 Exit 0 means all success timestamps are fresh; exit 1 reports missing, invalid,
-future, or stale timestamps. Thresholds are 48 hours for improvement and daily
+future, or stale timestamps. Thresholds are the paid-run interval plus 24 hours for improvement (96 hours
+by default; see `SKILL_LOOP_MIN_INTERVAL_HOURS` below), 48 hours for daily
 generation, and 14 days for weekly generation. This command reads only the two
 existing `logs/.skill_*_state.json` files and does not notify or modify anything.
 Use the primary repository whose logs the improvement checkout shares, or pass
@@ -440,9 +441,96 @@ success.
 
 State records UTC `last_success_at` (an ISO timestamp for improvement, a mapping
 with independent `daily` and `weekly` timestamps for generation). A completed
-daily check with no eligible ideas or an already open PR is healthy. Dry runs,
-lock skips, and failures do not refresh it. A failed improvement attempt returns
-nonzero even when scoring and the summary succeeded. Success is recorded after
+daily check with no eligible ideas or an already open PR is healthy. An
+improvement run is also healthy when the LLM review completed, was merged into
+the report, and returned no improvement items. When the score is below the
+threshold, the LLM review is unavailable (no review prompt, no `claude` result, CLI error, budget
+stop, or a failed merge re-score), and there is nothing else to improve, the run
+counts as failed. A skill at or above the threshold, or one improved from
+auto-review items alone, still records success without the LLM review. Other
+non-healthy outcomes also count as failed: a rolled-back improvement whose score
+did not rise, a failed `claude` improvement, or a missing `gh`. A failed paid run is
+not retried until the next interval, so it alerts once the 24-hour grace has
+passed. Dry runs, lock
+skips, and failures do not refresh it. A failed improvement attempt returns
+nonzero even when scoring and the summary succeeded.
+
+Both the improvement loop and the generation pipeline run the newest `claude` on
+`PATH`, not the first one. The wrappers put `/opt/homebrew/bin` ahead of the
+native installer's `~/.local/bin`, so an old Homebrew copy used to win. It answered
+the review prompt in prose, so no review ever parsed (#652). Each run logs the
+chosen path. When several copies exist, it probes each with `--version` and logs
+the versions, including the copies it skipped; a single copy or a pin is not
+probed and logs `version unknown`. Relative or empty `PATH` entries are resolved
+to absolute paths first. To pin an executable, set `SKILL_LOOP_CLAUDE_BIN` to an
+absolute path in the plist's `EnvironmentVariables`. If the pin is not an
+absolute path to an executable file, the Python job exits 1 before scoring or
+generation starts; the wrapper has already synchronized the automation checkout
+by then. Code that imports these scripts and calls `run()` directly, bypassing
+`main()`, still runs the bare `claude` name.
+The weekly pipeline passes its selected executable to both mining and scoring
+children via `SKILL_LOOP_CLAUDE_BIN`; their availability checks and LLM calls
+use that exact executable, including pins whose filename is not `claude`.
+
+The LLM review call is capped by `SKILL_LOOP_REVIEW_BUDGET_USD` (default `5.00`
+US dollars per call; values outside 0.01 to 10 or not numeric fall back to the
+default with a warning). launchd does not pass your shell environment, so set it
+in the installed `com.trade-analysis.skill-improvement` plist under
+`EnvironmentVariables` and reload that agent; `install_launchd.py` preserves a
+customized plist instead of overwriting it.
+When the CLI reports `error_max_budget_usd`, the loop stops the review at once
+instead of retrying, and the log names this variable. A review reads
+many files: live probes cost $3.18 over 4 turns with the default model and
+$2.07 over 9 turns with `--model sonnet`, which is why the earlier $0.50 and
+$1.00 caps stopped every review. $5 is a starting point, not a guarantee (#652).
+The review call may only use the read-only tools Read, Grep and Glob, and is
+capped at `SKILL_LOOP_REVIEW_MAX_TURNS` turns (default `12`; integers from 1 to
+40, anything else falls back to the default with a warning). The review prompt
+lists files to inspect, so the model reads them before answering; the former
+single turn stopped every review at its first read (#652). On
+`error_max_turns` the loop stops at once, without retrying, and the log names
+this variable. Set it in the plist the same way as the budget variable.
+
+Because a review is expensive, the loop spaces paid work using
+`SKILL_LOOP_MIN_INTERVAL_HOURS` (default `72`; integers from 1 to 720, anything
+else falls back to the default with a warning). launchd still fires the
+`StartCalendarInterval` every day. After the lock and git checks, the loop reads
+`last_attempt_at` from `logs/.skill_improvement_state.json`. If it is newer than
+the eligible interval, the run logs `skipping: last attempt at X, next due at Y`
+and exits 0 without scoring or calling `claude`. For settings of 24 hours or
+more, the eligible time is five minutes before the nominal interval expires
+(default: 71 hours 55 minutes after the last attempt). This bounded startup-jitter
+grace keeps a daily trigger on its third day when the previous scoring/startup
+finished a few seconds later. Settings below 24 hours remain strict. The grace
+does not promise DST/calendar scheduling or catch up a missed trigger.
+A skip never writes
+`last_success_at`. `last_attempt_at` is written right before the LLM review
+starts, whatever the outcome, so a failing review is not retried before the next
+eligible window either. Missing, unparsable, timezone-less or future stamps do not
+block a run. `--dry-run` never spends and ignores the gate. To run now, pass
+`--force`, for example `python3 scripts/run_skill_improvement_loop.py --force`.
+
+On a second-pass pre-commit failure, the loop logs the detected failed hook IDs
+from the entire captured output (ANSI color stripped) and the final 2,000 characters
+of each output stream before rolling back. If no hook ID is available, the log
+says `unknown`; the diagnostic tails remain available. Round-robin state advances
+to the next skill on the next eligible run even after a pre-commit rollback;
+a failed run does not write `last_success_at`. Selection uses `last_skill_name`
+to locate the next name in the current sorted catalog, so a new earlier-sorting
+skill cannot shift the numeric cursor into retrying the previous skill. Both
+`last_skill_name` and the legacy `last_skill_index` are saved through the existing
+attempt/completion state paths. Old states without a name, and states naming a
+removed skill, retain the numeric-index fallback for their first selection;
+the chosen name is then persisted. History is not a cursor fallback because it
+can lag an interrupted attempt. Old states have no catalog snapshot, so their
+first migrated selection cannot reconstruct historical catalog changes.
+A one-skill catalog necessarily selects that sole skill again. No additional
+cooldown is applied.
+
+`job_monitor.py --check-heartbeat` derives its improvement threshold from the
+same variable and default (interval plus 24 hours), so if you override the
+variable in the improvement plist, set the same value in the heartbeat job's
+environment as well. Success is recorded after
 normal cleanup; it does not prove that a PR was merged or deployed.
 
 The fourth template schedules `run_skill_heartbeat.sh` independently at 08:00
@@ -453,8 +541,13 @@ jobs do not notify. Missing, invalid and future timestamps also notify. Delivery
 failure remains best effort and never turns stale health into a successful exit.
 The ordinary `--check-heartbeat` command above stays silent and read-only.
 
-For an explicit opt-out, set `SKILL_LOOP_NOTIFY=off` in the installed heartbeat
-plist's `EnvironmentVariables`, then unload/reload that exact watchdog service.
+For an explicit opt-out, run `python3 scripts/install_launchd.py --notify off`.
+It creates `logs/.skill_loop_notify_off`, which turns off watchdog and failure
+notifications from the next run, overriding any `SKILL_LOOP_NOTIFY` value; no reload
+is needed. The plists stay exact template renderings, so later updates (including
+the move-aside step above) keep the opt-out without repeating it. `--notify default`
+removes the file. An older hand-edited `SKILL_LOOP_NOTIFY=off` plist is refused as
+customized: move it aside once and rerun with `--notify off`.
 `macos` and `webhook` remain supported. The watchdog does not source `.envrc`, so
 webhook settings must reach its process through its private local LaunchAgent
 environment. It does not modify success state or start the monitored jobs.

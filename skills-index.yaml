@@ -10,29 +10,61 @@ categories:
 - advanced-satellite
 - meta
 skills:
-- id: adversarial-trade-debate
-  display_name: Adversarial Trade Debate
+- id: exit-manager
+  display_name: Exit Manager
   category: trade-planning
-  status: beta
+  status: production
+  verification:
+    instruction_contract: not_verified
+    unit_tests: passed
+    workflow_contract: not_applicable
+    end_to_end_replay: not_applicable
+    data_provenance: not_verified
+    financial_logic_review: not_verified
+    empirical_validation: not_verified
+    security_review: not_verified
   operational_role:
     type: standalone
-    rationale: "Red-teams a single candidate on demand; no workflow supplies its input."
-  summary: Force a candidate through two staged adversarial debates — bull vs bear judged into a
-    5-tier conviction rating, then aggressive vs conservative risk judged by a Portfolio Manager into
-    a final action/entry/stop/size decision. Red-teams a thesis before capital commits.
-  timeframe: event-driven
+    rationale: Evaluates user-supplied long positions without broker execution or workflow handoffs.
+  summary: Evaluate exit rules for saved long positions without placing broker orders. Reject invalid snapshots and return decisions with reasons.
+  timeframe: daily
+  difficulty: intermediate
+  inputs:
+  - long_positions_json
+  - exit_rule_profile
+  outputs:
+  - exit_decisions_json
+  - exit_summary
+  integrations:
+  - id: user_input
+    type: local_file
+    requirement: required
+    note: Saved long-position data; no broker execution
+  workflows: []
+- id: volatility-target-sizer
+  display_name: Volatility Target Sizer
+  category: trade-planning
+  status: experimental
+  operational_role:
+    type: standalone
+    rationale: Sizing calculator on a user-supplied price CSV with no upstream or downstream workflow handoffs; it does not consume or produce other skills' reports.
+  summary: Computes a volatility-targeted holding weight and the trade quantity to reach it from a price CSV, with user-chosen target volatility, cap, no-trade band and optional trend multiplier. Sizing arithmetic only; not a trading signal.
+  timeframe: daily
   difficulty: intermediate
   integrations:
   - id: local_calculation
     type: calculation
     requirement: not_required
-    note: LLM-orchestrated; consumes upstream analyst outputs, no paid data of its own
+    note: Pure calculation on a user-supplied price CSV; works offline
   inputs:
-  - candidate_ticker
-  - analyst_reports
+  - price_history_csv
+  - target_volatility
+  - cap
+  - band
   outputs:
-  - conviction_rating
-  - trade_decision
+  - target_weight
+  - rebalance_decision
+  - trade_quantity
   workflows: []
 - id: backtest-expert
   display_name: Backtest Expert
@@ -145,7 +177,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: not_verified
+    security_review: passed
   operational_role:
     type: workflow_step
   summary: Screen US stocks using William O'Neil's CANSLIM growth stock methodology.
@@ -289,38 +321,6 @@ skills:
   - quality_report
   - issue_list
   workflows: []
-- id: dealer-gamma-analyzer
-  display_name: Dealer Gamma Analyzer
-  category: market-regime
-  status: production
-  verification:
-    instruction_contract: not_verified
-    unit_tests: not_verified
-    workflow_contract: not_applicable
-    end_to_end_replay: not_applicable
-    data_provenance: not_verified
-    financial_logic_review: not_verified
-    empirical_validation: not_verified
-    security_review: not_verified
-  operational_role:
-    type: standalone
-    rationale: "Maps dealer gamma for one symbol on demand from a keyless public feed."
-  summary: Quantify dealer options gamma (GEX) for an equity or index from FREE CBOE delayed options
-    data. Renders gamma walls, the gamma flip, and max pain as explicit support/resistance price
-    levels, and classifies the positive- (pin) vs negative-gamma (squeeze-prone) regime.
-  timeframe: daily
-  difficulty: intermediate
-  integrations:
-  - id: cboe_delayed_options
-    type: market_data
-    requirement: not_required
-    note: CBOE ~15-min delayed options JSON; free, no key, no paid options feed
-  inputs:
-  - ticker
-  outputs:
-  - gex_report
-  - gamma_wall_levels
-  workflows: []
 - id: dividend-growth-pullback-screener
   display_name: Dividend Growth Pullback Screener
   category: dividend-income
@@ -333,7 +333,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: not_verified
+    security_review: passed
   operational_role:
     type: workflow_step
   summary: Use this skill to find high-quality dividend growth stocks (12%+ annual dividend growth, 1.5%+
@@ -344,7 +344,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; FMP-only mode needs a plan that includes the stock screener, otherwise use FINVIZ
   - id: finviz
     type: screener
     requirement: recommended
@@ -357,6 +357,46 @@ skills:
   - yield_growth_metrics
   workflows:
   - kanchi-dividend-weekly
+- id: dividend-growth-ranker
+  display_name: Dividend Growth Ranker
+  category: dividend-income
+  status: beta
+  verification:
+    instruction_contract: not_verified
+    unit_tests: not_verified
+    workflow_contract: not_applicable
+    end_to_end_replay: not_verified
+    data_provenance: not_verified
+    financial_logic_review: not_verified
+    empirical_validation: not_verified
+    security_review: not_verified
+  operational_role:
+    type: standalone
+    rationale: Ranks an explicitly dated universe and dividend snapshot on demand using the fixed G1 research rules.
+  summary: Ranks regular dividend growth over four completed calendar years with the fixed G1 rules,
+    auditable exclusions, and up to ten 10% target weights plus a BIL remainder. Offline research screen.
+  timeframe: research
+  difficulty: intermediate
+  integrations:
+  - id: snapshot_json
+    type: local_file
+    requirement: required
+    note: Dated universe, split-consistent prices, and regular-dividend events in a local JSON snapshot
+  - id: local_calculation
+    type: calculation
+    requirement: not_required
+    note: Deterministic standard-library Python engine; no network or API key required
+  - id: fmp_mcp
+    type: mcp
+    requirement: optional
+    note: Optional external FMP MCP acquisition for snapshot preparation; the engine does not call the provider
+  inputs:
+  - dated_universe_and_dividend_snapshot
+  outputs:
+  - ranked_dividend_candidates
+  - candidate_exclusion_audit
+  - proposed_target_weights
+  workflows: []
 - id: downtrend-duration-analyzer
   display_name: Downtrend Duration Analyzer
   category: market-regime
@@ -369,7 +409,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: not_verified
+    security_review: passed
   operational_role:
     type: research_only
   summary: Analyze historical downtrend durations and generate interactive HTML histograms showing typical
@@ -380,7 +420,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: FMP stock universe and historical prices; an API key is required
+    note: FMP stock universe and historical prices; the company screener needs a paid FMP plan (HTTP 402/403 on a Basic key)
   inputs:
   - historical_correction_data
   outputs:
@@ -514,38 +554,6 @@ skills:
   workflows:
   - earnings-weekly
   - stockbee-ep-daily
-- id: econ-indicator-explainer
-  display_name: Econ Indicator Explainer
-  category: market-regime
-  status: production
-  verification:
-    instruction_contract: not_verified
-    unit_tests: not_verified
-    workflow_contract: not_applicable
-    end_to_end_replay: not_applicable
-    data_provenance: not_verified
-    financial_logic_review: not_verified
-    empirical_validation: not_verified
-    security_review: not_verified
-  operational_role:
-    type: standalone
-    rationale: "Static lookup answered directly for the user; no workflow handoff."
-  summary: Look up the "why it matters" context for a US economic indicator — what it measures, why
-    markets care, and the typical 60-minute SPY/TLT/DXY/VIX reaction. Pairs with economic-calendar-fetcher,
-    which supplies the schedule and consensus.
-  timeframe: event-driven
-  difficulty: beginner
-  integrations:
-  - id: local_calculation
-    type: calculation
-    requirement: not_required
-    note: Static lookup against a version-controlled reference file; no API calls, works offline
-  inputs:
-  - indicator_name
-  - economic_calendar_event
-  outputs:
-  - indicator_card
-  workflows: []
 - id: economic-calendar-fetcher
   display_name: Economic Calendar Fetcher
   category: meta
@@ -569,7 +577,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; the economic calendar endpoint needs a paid FMP plan (HTTP 402 on a Basic key)
   inputs:
   - date_range
   outputs:
@@ -971,7 +979,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; SPY works on a Basic key, but QQQ history can be refused (HTTP 402/403) and needs a paid FMP plan
   inputs:
   - qqq_ohlcv
   - spy_ohlcv
@@ -1002,7 +1010,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; 13F institutional-ownership data needs a paid FMP plan and is empty on a Basic key
   inputs:
   - 13f_filings
   - fund_universe
@@ -1053,7 +1061,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: passed
+    security_review: not_verified
   operational_role:
     type: workflow_step
   summary: Convert Kanchi-style dividend investing into a repeatable US-stock operating procedure.
@@ -1435,7 +1443,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: not_verified
+    security_review: passed
   operational_role:
     type: standalone
     rationale: "Runs its own screening and conditional short-planning lifecycle."
@@ -1447,7 +1455,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; some symbol quote and history requests are refused on a Basic key (HTTP 402/403), so a paid FMP plan may be needed
   - id: alpaca
     type: broker
     requirement: optional
@@ -1682,38 +1690,6 @@ skills:
   - rotation_assessment_report
   workflows:
   - multi-asset-opportunity-daily
-- id: short-squeeze-radar
-  display_name: Short-Squeeze Radar
-  category: swing-opportunity
-  status: production
-  verification:
-    instruction_contract: not_verified
-    unit_tests: not_verified
-    workflow_contract: not_applicable
-    end_to_end_replay: not_applicable
-    data_provenance: not_verified
-    financial_logic_review: not_verified
-    empirical_validation: not_verified
-    security_review: not_verified
-  operational_role:
-    type: standalone
-    rationale: "Ranks a user-supplied ticker list on demand from free FINRA files."
-  summary: Rank US equities by short-squeeze potential using FREE FINRA data (no API key). Reads Reg
-    SHO daily short-volume files for rising short-volume inflections and optional bi-monthly short
-    interest, flagging crowded-short versus low-pressure names.
-  timeframe: daily
-  difficulty: intermediate
-  integrations:
-  - id: finra_reg_sho
-    type: market_data
-    requirement: not_required
-    note: FINRA Reg SHO daily short-volume + short-interest files; free, no auth
-  inputs:
-  - ticker_list
-  outputs:
-  - squeeze_ranking
-  - crowding_flags
-  workflows: []
 - id: signal-postmortem
   display_name: Signal Postmortem
   category: trade-memory
@@ -1964,7 +1940,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Live US universe, daily OHLCV, and optional quote-derived near-close bar via Financial Modeling Prep
+    note: Live US universe, daily OHLCV, and optional quote-derived near-close bar via Financial Modeling Prep; --fmp-universe needs a plan that includes the company screener
   - id: prices_json
     type: local_file
     requirement: optional
@@ -2002,7 +1978,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Live US universe and daily OHLCV via Financial Modeling Prep
+    note: Live US universe and daily OHLCV via Financial Modeling Prep; --fmp-universe needs a plan that includes the company screener
   - id: prices_json
     type: local_file
     requirement: optional
@@ -2176,8 +2152,8 @@ skills:
     security_review: not_verified
   operational_role:
     type: workflow_step
-  summary: Generate falsifiable trade strategy hypotheses from market data, trade logs, and journal snippets
-    with ranked hypothesis cards and optional strategy.yaml export.
+  summary: Rank hypotheses from market data or trade logs, design a strategy from a goal,
+    or validate a research blueprint offline. Only unlinked cards qualify for YAML export.
   timeframe: research
   difficulty: advanced
   integrations:
@@ -2188,9 +2164,13 @@ skills:
   inputs:
   - market_data_bundle
   - journal_snippets
+  - strategy_goal_and_constraints
+  - strategy_blueprint_json
   outputs:
   - hypothesis_cards
   - strategy_yaml
+  - strategy_blueprint_json
+  - blueprint_review
   workflows:
   - multi-asset-opportunity-daily
 - id: trade-performance-coach
@@ -2409,7 +2389,7 @@ skills:
     data_provenance: not_verified
     financial_logic_review: not_verified
     empirical_validation: not_verified
-    security_review: not_verified
+    security_review: passed
   operational_role:
     type: workflow_step
   summary: Screen US stocks for high-quality dividend opportunities combining value characteristics (P/E
@@ -2421,7 +2401,7 @@ skills:
   - id: fmp
     type: market_data
     requirement: required
-    note: Financial Modeling Prep API
+    note: Financial Modeling Prep API; FMP-only mode needs a plan that includes the stock screener, otherwise use FINVIZ
   - id: finviz
     type: screener
     requirement: recommended
@@ -2449,14 +2429,14 @@ skills:
     security_review: passed
   operational_role:
     type: workflow_step
-  summary: Screen S&P 500 stocks for Mark Minervini's Volatility Contraction Pattern (VCP).
+  summary: Screen S&P 500 or all US-listed stocks for Mark Minervini's VCP and related bases, with a Focus List and breakouts-today flags.
   timeframe: daily
   difficulty: intermediate
   integrations:
   - id: fmp
     type: market_data
     requirement: required
-    note: S&P 500 OHLCV via FMP
+    note: S&P 500 or US-listed (--universe-us) OHLCV via FMP; quote requests can be refused on a Basic key (HTTP 402/403), so a paid FMP plan may be needed
   inputs:
   - sp500_ohlcv
   outputs:
@@ -2464,6 +2444,32 @@ skills:
   - pivot_points
   workflows:
   - swing-opportunity-daily
+- id: vcp-intraday-entry
+  display_name: VCP Intraday Entry
+  category: swing-opportunity
+  status: beta
+  operational_role:
+    type: standalone
+    rationale: Optional alert/paper-review check on a frozen VCP plan; never submits orders and is deliberately not a workflow step.
+  summary: Check a frozen daily VCP plan against completed US regular-session 5-minute bars and same-slot relative volume, as offline signal, replay or alert-only live checks. Never submits orders.
+  timeframe: event-driven
+  difficulty: advanced
+  integrations:
+  - id: snapshot_json
+    type: local_file
+    requirement: required
+    note: User-supplied one-symbol 5-minute OHLCV snapshot JSON; no API key, no network, no broker calls
+  - id: planner_screener_json
+    type: local_file
+    requirement: optional
+    note: Planner and original screener JSON, required only for the alert-only live mode
+  inputs:
+  - intraday_snapshot_json
+  - frozen_vcp_plan_levels
+  outputs:
+  - entry_status_json
+  - rvol_signal
+  workflows: []
 - id: weekly-performance-digest
   display_name: Weekly Performance Digest
   category: trade-memory
@@ -2531,7 +2537,8 @@ skills:
       Claude Code-native direct REST path using FMP_API_KEY. Bulk responses are
       cached and written to local artifacts; only compact screening results are
       returned to the model. Plan-gated bulk endpoints use bounded per-symbol
-      fallbacks.
+      fallbacks. Discovery needs a plan that includes the company screener
+      (HTTP 402/403 on a Basic key); there is no legacy v3 fallback.
   - id: alternate_market_data
     type: market_data
     requirement: optional
@@ -2571,4 +2578,124 @@ skills:
   - screened_out_and_exclusion_logs
   - final_research_report_json_and_markdown
   - self_contained_audit_bundle
+  workflows: []
+- id: adversarial-trade-debate
+  display_name: Adversarial Trade Debate
+  category: trade-planning
+  status: beta
+  operational_role:
+    type: standalone
+    rationale: "Red-teams a single candidate on demand; no workflow supplies its input."
+  summary: Force a candidate through two staged adversarial debates — bull vs bear judged into a
+    5-tier conviction rating, then aggressive vs conservative risk judged by a Portfolio Manager into
+    a final action/entry/stop/size decision. Red-teams a thesis before capital commits.
+  timeframe: event-driven
+  difficulty: intermediate
+  integrations:
+  - id: local_calculation
+    type: calculation
+    requirement: not_required
+    note: LLM-orchestrated; consumes upstream analyst outputs, no paid data of its own
+  inputs:
+  - candidate_ticker
+  - analyst_reports
+  outputs:
+  - conviction_rating
+  - trade_decision
+  workflows: []
+- id: dealer-gamma-analyzer
+  display_name: Dealer Gamma Analyzer
+  category: market-regime
+  status: production
+  verification:
+    instruction_contract: not_verified
+    unit_tests: not_verified
+    workflow_contract: not_applicable
+    end_to_end_replay: not_applicable
+    data_provenance: not_verified
+    financial_logic_review: not_verified
+    empirical_validation: not_verified
+    security_review: not_verified
+  operational_role:
+    type: standalone
+    rationale: "Maps dealer gamma for one symbol on demand from a keyless public feed."
+  summary: Quantify dealer options gamma (GEX) for an equity or index from FREE CBOE delayed options
+    data. Renders gamma walls, the gamma flip, and max pain as explicit support/resistance price
+    levels, and classifies the positive- (pin) vs negative-gamma (squeeze-prone) regime.
+  timeframe: daily
+  difficulty: intermediate
+  integrations:
+  - id: cboe_delayed_options
+    type: market_data
+    requirement: not_required
+    note: CBOE ~15-min delayed options JSON; free, no key, no paid options feed
+  inputs:
+  - ticker
+  outputs:
+  - gex_report
+  - gamma_wall_levels
+  workflows: []
+- id: econ-indicator-explainer
+  display_name: Econ Indicator Explainer
+  category: market-regime
+  status: production
+  verification:
+    instruction_contract: not_verified
+    unit_tests: not_verified
+    workflow_contract: not_applicable
+    end_to_end_replay: not_applicable
+    data_provenance: not_verified
+    financial_logic_review: not_verified
+    empirical_validation: not_verified
+    security_review: not_verified
+  operational_role:
+    type: standalone
+    rationale: "Static lookup answered directly for the user; no workflow handoff."
+  summary: Look up the "why it matters" context for a US economic indicator — what it measures, why
+    markets care, and the typical 60-minute SPY/TLT/DXY/VIX reaction. Pairs with economic-calendar-fetcher,
+    which supplies the schedule and consensus.
+  timeframe: event-driven
+  difficulty: beginner
+  integrations:
+  - id: local_calculation
+    type: calculation
+    requirement: not_required
+    note: Static lookup against a version-controlled reference file; no API calls, works offline
+  inputs:
+  - indicator_name
+  - economic_calendar_event
+  outputs:
+  - indicator_card
+  workflows: []
+- id: short-squeeze-radar
+  display_name: Short-Squeeze Radar
+  category: swing-opportunity
+  status: production
+  verification:
+    instruction_contract: not_verified
+    unit_tests: not_verified
+    workflow_contract: not_applicable
+    end_to_end_replay: not_applicable
+    data_provenance: not_verified
+    financial_logic_review: not_verified
+    empirical_validation: not_verified
+    security_review: not_verified
+  operational_role:
+    type: standalone
+    rationale: "Ranks a user-supplied ticker list on demand from free FINRA files."
+  summary: Rank US equities by short-squeeze potential using FREE FINRA data (no API key). Reads Reg
+    SHO daily short-volume files for rising short-volume inflections and optional bi-monthly short
+    interest, flagging crowded-short versus low-pressure names.
+  timeframe: daily
+  difficulty: intermediate
+  integrations:
+  - id: finra_reg_sho
+    type: market_data
+    requirement: not_required
+    note: FINRA Reg SHO daily short-volume + short-interest files; free, no auth
+  inputs:
+  - ticker_list
+  outputs:
+  - squeeze_ranking
+  - crowding_flags
   workflows: []

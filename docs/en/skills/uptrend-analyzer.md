@@ -30,7 +30,11 @@ Analyzes market breadth using Monty's Uptrend Ratio Dashboard data to diagnose t
 
 ## 1. Overview
 
-# Uptrend Analyzer Skill
+Fetches the CSV data behind Monty's Uptrend Ratio Dashboard and diagnoses market breadth and the market environment. It computes five component scores and a 0-100 composite score, and gives exposure guidance (Full/Normal/Reduced/Defensive/Preservation).
+
+### Use case: Uptrend Ratio Dashboard
+
+[Uptrend Ratio Dashboard](https://uptrend-dashboard.streamlit.app) is the live dashboard behind the data this skill analyzes: the uptrend ratio for the whole market and for each of the 11 sectors. Open it to see the latest readings and compare them with the skill's report.
 
 ---
 
@@ -83,6 +87,14 @@ Present the generated Markdown report to the user, highlighting:
 - Exposure guidance (Full/Normal/Reduced/Defensive/Preservation)
 - Sector heatmap showing strongest and weakest sectors
 - Key momentum and rotation signals
+
+### Phase 3: Read evaluation coverage
+
+JSON carries a top-level schema 1.0 `evaluation_coverage` block (#711) over the
+twelve declared worksheets: `all` plus the eleven sector worksheets. Markdown
+prints evaluated / total beside the composite. A `partial` or `not_evaluable`
+verdict means some worksheets were absent or unusable; the components they feed
+used documented neutral defaults, so the composite is not a complete evaluation.
 
 ---
 

@@ -19,7 +19,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 
 | Total | production | beta | Knowledge-only | Executable | With tests | Without tests |
 |---:|---:|---:|---:|---:|---:|---:|
-| 78 | 65 | 13 | 3 | 75 | 75 | 0 |
+| 82 | 66 | 15 | 3 | 79 | 79 | 0 |
 
 ## Test coverage
 
@@ -39,7 +39,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | FINVIZ | 4 |
 | ALPACA | 2 |
 | other external provider | 8 |
-| offline (no external data source) | 36 |
+| offline (no external data source) | 40 |
 
 ## Beta pipeline
 
@@ -47,6 +47,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 |---|---:|
 | `adversarial-trade-debate` | not yet measured |
 | `crypto-regime-analyzer` | not yet measured |
+| `dividend-growth-ranker` | not yet measured |
 | `fxmacrodata-calendar` | not yet measured |
 | `manifoldbt-backtester` | not yet measured |
 | `mt5-robot-tester` | not yet measured |
@@ -58,6 +59,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | `stockbee-setup-fluency-trainer` | not yet measured |
 | `trade-performance-coach` | not yet measured |
 | `us-undervalued-growth-screener` | not yet measured |
+| `vcp-intraday-entry` | not yet measured |
 
 ## Per-skill status
 
@@ -74,6 +76,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | **Data Quality Checker** (`data-quality-checker`) | production | yes | yes | 81.9% |
 | **Dealer Gamma Analyzer** (`dealer-gamma-analyzer`) | production | yes | yes | not yet measured |
 | **Dividend Growth Pullback Screener** (`dividend-growth-pullback-screener`) | production | yes | yes | 86.9% |
+| **Dividend Growth Ranker** (`dividend-growth-ranker`) | beta | yes | yes | not yet measured |
 | **Downtrend Duration Analyzer** (`downtrend-duration-analyzer`) | production | yes | yes | 86.4% |
 | **Drawdown Circuit Breaker** (`drawdown-circuit-breaker`) | production | yes | yes | 90.0% |
 | **Dual Axis Skill Reviewer** (`dual-axis-skill-reviewer`) | production | yes | yes | 73.2% |
@@ -88,6 +91,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | **Edge Signal Aggregator** (`edge-signal-aggregator`) | production | yes | yes | 79.3% |
 | **Edge Strategy Designer** (`edge-strategy-designer`) | production | yes | yes | 99.3% |
 | **Edge Strategy Reviewer** (`edge-strategy-reviewer`) | production | yes | yes | 92.0% |
+| **Exit Manager** (`exit-manager`) | production | yes | yes | not yet measured |
 | **Exposure Coach** (`exposure-coach`) | production | yes | yes | 86.8% |
 | **Finviz Screener** (`finviz-screener`) | production | yes | yes | 97.7% |
 | **FTD Detector** (`ftd-detector`) | production | yes | yes | 91.6% |
@@ -139,7 +143,9 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | **US Stock Analysis** (`us-stock-analysis`) | production | no | no | not yet measured |
 | **US Undervalued Growth Screener** (`us-undervalued-growth-screener`) | beta | yes | yes | 81.0% |
 | **Value Dividend Screener** (`value-dividend-screener`) | production | yes | yes | 88.1% |
+| **VCP Intraday Entry** (`vcp-intraday-entry`) | beta | yes | yes | not yet measured |
 | **VCP Screener** (`vcp-screener`) | production | yes | yes | 84.0% |
+| **Volatility Target Sizer** (`volatility-target-sizer`) | other (experimental) | yes | yes | not yet measured |
 | **Weekly Performance Digest** (`weekly-performance-digest`) | production | yes | yes | 94.6% |
 
 ## Input evidence

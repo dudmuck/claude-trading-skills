@@ -72,14 +72,13 @@ generated: false
 
 ## 4. クイックスタート
 
+実行ディレクトリの初期化と候補の調査を完了し、候補JSONを用意した後、既存の実行に検証済み候補を保存します。初期化と調査の手順は以下の「仕組み」を参照してください。
+
 ```bash
-Never copy values, URLs, dates, source IDs, or tickers from synthetic example assets into a live run.
-
-### Step 2 — Build, normalize, and audit the candidate pool
-
-Keep the original user-requested scope in the run contract. If bulk economics are unavailable, build a bounded discovery pool from the fully audited listing universe without narrowing the requested market-cap range. Every listing row used for pool generation must carry validated provider-average or 20+ trading-day liquidity evidence.
-
-When provider screening is available, save one JSONL per lane and combine them deterministically:
+python3 skills/us-undervalued-growth-screener/scripts/manage_run_state.py save-candidate \
+  --run-dir reports/us-undervalued-growth-screener/<run-id>/run \
+  --candidate reports/us-undervalued-growth-screener/<run-id>/candidates/<SYMBOL>.json \
+  --stage verified
 ```
 
 ---
@@ -274,6 +273,15 @@ python3 skills/us-undervalued-growth-screener/scripts/bundle_run_artifacts.py \
 
 ---
 
+### 追加の CLI オプション
+
+- `run_pipeline.py --version`: ランタイムのメタデータ（スキル版、スキーマ版、契約リビジョン、ランタイムフィンガープリント）を表示して終了します。
+- `run_pipeline.py --snapshot-dir DIR`: スナップショットのディレクトリです。`collect-estimates` の既定は `<output-dir>/estimate-snapshot` で、`screen-full-snapshot` では必須です。
+- `run_pipeline.py --shard-index N` と `--shard-count N`: `--stage collect-estimates` で、収集するシャードと総シャード数を指定します。
+- `run_pipeline.py --resume`: `--stage collect-estimates` で、途中のシャードを再開します。
+
+`run_pipeline.py` が候補を選ばずに終わると、stderr に `ZERO_RESULT_REASON=<code>` を 1 行出力します。既存の候補なし判定と `needs_enrichment` 判定、およびそれらの終了コードを再利用します。
+
 ## 6. リファレンス
 
 **リファレンス:**
@@ -283,16 +291,10 @@ python3 skills/us-undervalued-growth-screener/scripts/bundle_run_artifacts.py \
 - `skills/us-undervalued-growth-screener/references/claude-code-execution.md`
 - `skills/us-undervalued-growth-screener/references/data-contract.md`
 - `skills/us-undervalued-growth-screener/references/full-universe-snapshot.md`
+- `skills/us-undervalued-growth-screener/references/manual-host-fallback.md`
 - `skills/us-undervalued-growth-screener/references/methodology-ja.md`
 - `skills/us-undervalued-growth-screener/references/methodology.md`
-- `skills/us-undervalued-growth-screener/references/migration-v1-to-v2.md`
-- `skills/us-undervalued-growth-screener/references/migration-v2-to-v3.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3-to-v3.1.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3.1-to-v3.2.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3.2-to-v3.3.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3.3-to-v3.4.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3.4-to-v3.5.md`
-- `skills/us-undervalued-growth-screener/references/migration-v3.5-to-v3.6.md`
+- `skills/us-undervalued-growth-screener/references/migration-history.md`
 - `skills/us-undervalued-growth-screener/references/migration-v3.6-to-v3.6.1.md`
 - `skills/us-undervalued-growth-screener/references/original-prompt-mapping.md`
 - `skills/us-undervalued-growth-screener/references/output-template.md`

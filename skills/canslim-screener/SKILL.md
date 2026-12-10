@@ -110,6 +110,46 @@ change returns, and bars are not dropped or compressed. Absent or insufficient
 benchmark history retains the existing absolute-performance fallback and 20%
 penalty. `--disable-rs` retains its explicit neutral L=50 behavior.
 
+### Evaluation coverage
+
+Both reports carry an `evaluation_coverage` block (`docs/dev/evaluation-coverage-contract.md`).
+Read the ranking together with its `verdict`: `complete` means all required
+components of the configured screen were evaluated for every requested symbol,
+before the `--top` limit. Missing profile/quote, earnings, price history,
+institutional ownership, market trend or RS benchmark evidence is counted under
+`not_evaluated_reasons`. Displayed rows retain the existing scores, including
+fallback scores; each row's `evaluation_unavailable` maps unavailable components
+to reasons. An incomplete verdict makes the full-universe result undetermined.
+A measured low score (including nonpositive annual EPS) remains evaluated.
+Explicit `--disable-rs` excludes L from the required components; supported
+Finviz ownership recovery and usable relative-strength fallback remain valid.
+L counts as evaluated only when `l_component.rs_scoring_path` is
+`weighted_relative` or `legacy_relative`. A benchmark too short for any period
+window scores L on the penalized absolute path, so L stays unavailable.
+A run where no stock could be fetched still writes both reports with verdict
+`not_evaluable` and exit 0; the two exit-1 cases above are unchanged.
+
+### Volume and revenue evidence
+
+For N, use a finite positive quote `avgVolume` when present. Otherwise reuse the
+90-bar history already fetched for S: exclude its newest bar (which may be the
+current session), then average the next 50 volumes. This is a defined 50-bar
+reference, not a reproduction of the provider's average. Require all 50 values
+to be finite nonnegative numbers and the mean to be positive; do not drop bad
+rows or issue another request. JSON `avg_volume_source` names `quote` or
+`history_50_excluding_newest`. With a usable average, current volume zero is
+measured, but a missing or
+invalid current volume/average makes N unavailable with `breakout_detected` and
+`volume_ratio` null. A history acquisition failure keeps its original reason
+when N depends on that history. Breakout requires volume ratio strictly > 1.4.
+
+For A, missing or invalid revenue in any of the four annual statements, or a
+zero opening revenue denominator, leaves revenue CAGR null. Keep the EPS-only
+score, omit the unsupported buyback penalty, and mark A unavailable in coverage.
+Measured flat revenue and ending-zero revenue still support the normal penalty.
+Markdown names the unavailable check; an EPS-only high score is not a complete
+annual-growth evaluation. Rerun prior analyses affected by these missing fields.
+
 
 ## Workflow
 

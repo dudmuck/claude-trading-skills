@@ -228,10 +228,13 @@ class TestHistoricalPrices:
         params = session.get.call_args[1]["params"]
         assert params["symbol"] == "AAPL" and "from" in params and "to" in params
 
-    def test_empty_stable_history_does_not_try_v3(self):
+    def test_empty_stable_history_does_not_try_v3_or_count_failure(self):
         client, session = self._client(_resp(200, []))
         assert client.get_historical_prices("AAPL", days=30) == []
-        assert client._endpoint_failures[f"{FMPClient.STABLE_URL}/historical-price-eod/full"] == 1
+        # An empty per-symbol response is a response-contract outcome, not a
+        # provider outage: it must not move the circuit breaker (#844).
+        key = f"{FMPClient.STABLE_URL}/historical-price-eod/full"
+        assert client._endpoint_failures.get(key, 0) == 0
         assert session.get.call_count == 1
 
     def test_retired_wrapper_shape_is_not_a_valid_stable_history(self):
@@ -241,10 +244,13 @@ class TestHistoricalPrices:
         assert client.get_historical_prices("BRK-B", days=2) == []
         assert session.get.call_count == 1
 
-    def test_unrecognised_payload_returns_empty_and_counts_failures(self):
+    def test_unrecognised_payload_returns_empty_and_does_not_count_failures(self):
         client, session = self._client(_resp(200, {"weird": 1}))
         assert client.get_historical_prices("AAPL") == []
-        assert client._endpoint_failures[f"{FMPClient.STABLE_URL}/historical-price-eod/full"] == 1
+        # A shaped 200 that no consumer can use is a response-contract problem,
+        # not a provider outage: it must not move the circuit breaker (#844).
+        key = f"{FMPClient.STABLE_URL}/historical-price-eod/full"
+        assert client._endpoint_failures.get(key, 0) == 0
         assert session.get.call_count == 1
 
     def test_exception_is_recorded_and_returns_empty(self):
@@ -709,7 +715,7 @@ class FakeFMP:
 
     def get_key_metrics(self, symbol, limit=5):
         self._maybe_trip("metrics")
-        value = [{"roe": 0.15}]
+        value = self.cfg.get("metrics", {}).get(symbol, [{"roe": 0.15}])
         self._note_fetch(symbol, value)
         return value
 
@@ -1108,6 +1114,39 @@ class TestScreeningPipeline:
         assert "Found 1 initial candidates" in err
         assert "Found 1 oversold stocks" in err
 
+    @pytest.mark.parametrize(
+        ("metrics", "expected"),
+        [
+            ([{"roe": None}], None),
+            ([{"roe": float("nan")}], None),
+            ([{"roe": float("inf")}], None),
+            ([{"roe": float("-inf")}], None),
+            ([{"roe": True}], None),
+            ([{"roe": False}], None),
+            ([{"roe": 10**400}], None),
+            ([{"roe": "n/a"}], None),
+            ([{}], None),
+            ([], None),
+            ([{"roe": 0}], 0.0),
+            ([{"roe": 0.15}], 15.0),
+        ],
+    )
+    def test_unavailable_roe_is_unknown_and_keeps_other_candidates(
+        self, fake_fmp, metrics, expected
+    ):
+        """Issue #961: a null ROE aborted the whole run with TypeError."""
+        symbols = ("GOOD", "ALSO")
+        fake_fmp.cfg = {
+            "candidates": [_good_candidate(s, sector="Utilities") for s in symbols],
+            "income": {s: _income() for s in symbols},
+            "dividends": {s: _dividend_history() for s in symbols},
+            "prices": {s: _falling_prices() for s in symbols},
+            "metrics": {"GOOD": metrics},
+        }
+        results = mod.screen_value_dividend_stocks("fixture-only")
+        roe = {r["symbol"]: r["roe"] for r in results}
+        assert roe == {"GOOD": expected, "ALSO": 15.0}
+
     def test_no_candidates_returns_empty(self, fake_fmp, capsys):
         fake_fmp.cfg = {"candidates": []}
         assert mod.screen_value_dividend_stocks("key") == []
@@ -1170,8 +1209,9 @@ class TestScreeningPipeline:
     def test_volatile_dividend_rejected(self, fake_fmp, capsys):
         today = date.today()
         hist = _dividend_history()["historical"]
-        # Add a special distribution in a complete prior year -> >100% volatility.
-        hist.append({"date": date(today.year - 2, 1, 5).isoformat(), "dividend": 40.0})
+        # An unlabelled volatile regular payment at the existing cadence still
+        # reaches the separate stability gate (explicit specials are excluded).
+        next(r for r in hist if r["date"].startswith(str(today.year - 2)))["dividend"] = 40.0
         fake_fmp.cfg = {
             "candidates": [_good_candidate(sector="Utilities")],
             "income": {"GOOD": _income()},
@@ -1329,6 +1369,44 @@ class TestMain:
         monkeypatch.setattr("sys.argv", ["screen_dividend_stocks.py", *argv])
         return mod.main()
 
+    @pytest.mark.parametrize("output", [None, "results.json", "nested/results.json"])
+    def test_output_paths_are_written_from_current_directory(self, monkeypatch, tmp_path, output):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("FMP_API_KEY", "fake")
+        monkeypatch.setattr(
+            mod, "screen_value_dividend_stocks", lambda *args, **kwargs: [{"symbol": "AAA"}]
+        )
+        self._run(monkeypatch, [] if output is None else ["--output", output])
+        expected = tmp_path / (output or "reports/dividend_screener_results.json")
+        assert json.loads(expected.read_text(encoding="utf-8"))["stocks"] == [{"symbol": "AAA"}]
+
+    @pytest.mark.parametrize(
+        ("metrics", "expected"),
+        [
+            ([{"roe": None}], None),
+            ([{}], None),
+            ([], None),
+            ([{"roe": 0}], 0.0),
+            ([{"roe": 0.15}], 15.0),
+        ],
+    )
+    def test_nullable_roe_still_writes_the_report(
+        self, fake_fmp, monkeypatch, tmp_path, metrics, expected
+    ):
+        out = tmp_path / "res.json"
+        fake_fmp.cfg = {
+            "candidates": [_good_candidate(sector="Utilities")],
+            "income": {"GOOD": _income()},
+            "dividends": {"GOOD": _dividend_history()},
+            "prices": {"GOOD": _falling_prices()},
+            "metrics": {"GOOD": metrics},
+        }
+        monkeypatch.setenv("FMP_API_KEY", "fake")
+        self._run(monkeypatch, ["--output", str(out)])
+        stocks = json.loads(out.read_text(encoding="utf-8"))["stocks"]
+        assert [(s["symbol"], s["roe"]) for s in stocks] == [("GOOD", expected)]
+        json.dumps(stocks, allow_nan=False)
+
     def test_missing_fmp_key_exits_1(self, monkeypatch, capsys):
         monkeypatch.delenv("FMP_API_KEY", raising=False)
         with pytest.raises(SystemExit) as exc:
@@ -1443,3 +1521,35 @@ class TestMain:
             "symbols": {"ZZZ", "YYY"},
         }
         assert json.loads(out.read_text(encoding="utf-8"))["stocks"][0]["symbol"] == "ZZZ"
+
+
+@pytest.mark.parametrize(
+    "field", [{}, {"revenue": None}, {"revenue": float("inf")}, {"revenue": 10**400}]
+)
+def test_issue1000_missing_revenue_preserves_other_ranking(fake_fmp, field):
+    symbols = ("BAD", "GOOD", "ALSO")
+    fake_fmp.cfg = {
+        "candidates": [_good_candidate(s, sector="Utilities") for s in symbols],
+        "income": {s: _income() for s in symbols},
+        "dividends": {s: _dividend_history() for s in symbols},
+        "prices": {s: _falling_prices() for s in symbols},
+    }
+    control = mod.screen_value_dividend_stocks("fake")
+    fake_fmp.cfg["income"]["BAD"][2] = dict(field)
+    stats = {}
+    result = mod.screen_value_dividend_stocks("fake", stats=stats)
+    assert result == [row for row in control if row["symbol"] != "BAD"]
+    assert "zero_result_reason" not in stats
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_issue1000_reported_nonpositive_revenue_is_measured(fake_fmp, value):
+    fake_fmp.cfg = {
+        "candidates": [_good_candidate(sector="Utilities")],
+        "income": {"GOOD": [{"revenue": value, "eps": 3} for _ in range(4)]},
+        "dividends": {"GOOD": _dividend_history()},
+        "prices": {"GOOD": _falling_prices()},
+    }
+    stats = {}
+    assert mod.screen_value_dividend_stocks("fake", stats=stats) == []
+    assert stats["zero_result_reason"] == "all_candidates_rejected"

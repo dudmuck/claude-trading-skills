@@ -82,7 +82,9 @@ IDEA / ENTRY_READY / ACTIVE / PARTIALLY_CLOSED → INVALIDATED
 
 ## 4. クイックスタート
 
-依存関係をインストールし、リポジトリのルートで実行します。Python例は既存thesisを使うため、`REPLACE_WITH_EXISTING_THESIS_ID` を実際のIDに置き換え、更新前にレポートのパスと日付を合わせてください。ランチャーはstore/ingest/reviewの引数を転送し、uvがあれば `uv run --project` を使用します。
+依存関係をインストールし、リポジトリのルートで実行します。Python例は既存thesisを使うため、`REPLACE_WITH_EXISTING_THESIS_ID` を実際のIDに置き換え、更新前にレポートのパスと日付を合わせてください。ランチャーはstore/ingest/reviewの引数を転送し、uvが利用可能で、対象スクリプトが `pyproject.toml` のあるリポジトリに属する場合に `uv run --project` を使用します。
+
+pluginや展開した `.skill` では、uvがPATHにあっても現在のPythonで隣接スクリプトを実行します。先にそのPythonへスキルの `requirements.txt` の依存関係をインストールしてください。`jsonschema` または `PyYAML` が不足すると、導入手順を表示して終了コード3を返します。別のcheckoutのスクリプトと環境を明示的に使う場合だけ `CLAUDE_TRADING_SKILLS_REPO` を設定してください。無関係な祖先プロジェクトは自動選択しません。
 
 過去日の例を順に記録する場合、最初のthesis履歴は2026年3月15日以前である必要があります。履歴の時刻は時系列を維持し、実際の記録日に合わせてください。
 
@@ -471,3 +473,11 @@ python3 skills/trader-memory-core/scripts/trader_memory_cli.py store \
 
 **実例:**
 - `examples/workflows/trade-memory-loop/sample-run-full-path/` -- Plan -> Trade -> Record -> Postmortem -> Backtest -> Journal のエンドツーエンド実行例
+
+## Concurrent writers, index validation, and recovery
+
+All public thesis mutations and explicit `rebuild-index` use one advisory state-directory lock across read, fingerprint deduplication, validation and YAML/index writes. Threads and nested calls share the same lock; independent cooperating processes use POSIX flock or Windows byte-range locking. Directory aliases resolve to the same state path. Contention is bounded at 30 seconds and fails with an actionable error; wait for the other writer and retry. Leave the persistent `.lock` file in place: deleting or replacing it while writers run defeats coordination. The lock may create the directory/coordination file, but it does not repair business state implicitly.
+
+Existing corrupt JSON, unsupported index structure or non-mapping index entries are rejected before ordinary mutation writes a thesis YAML. Preserve the state directory, stop writers and use the explicit `store ... rebuild-index` recovery command after examining `doctor` output. Missing indexes retain the historical YAML fingerprint fallback; rebuild explicitly to restore lookup completeness. Doctor and rebuild accept already-stored legacy equity shorts for historical review/recovery, preserving their index visibility; new equity-short registration and unsupported accounting mutations remain prohibited.
+
+`doctor` takes the lock for existing writable directories to avoid observing a cooperating writer between its YAML and index replacements. It never creates a missing state directory; the CLI rejects a missing path. Read-only snapshots, including locations that reject coordination-file access, are inspected without taking a file lock or creating coordination metadata. Keep those snapshots stable during inspection. A busy writable lock and unrelated I/O failures still surface as errors. Individual files remain atomically replaced. This is local coordination among callers using this API, not a multi-file transaction or a crash/disk-failure rollback guarantee. Manual editors and other writers bypassing the API must not run concurrently; network/distributed filesystem lock behavior is outside this contract. After an interrupted save, inspect doctor and rebuild explicitly. No live account/API action is introduced.

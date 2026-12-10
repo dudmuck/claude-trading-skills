@@ -11,6 +11,8 @@ FMP API key is optional; without it, yfinance is used exclusively.
 
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import date, timedelta
 from json import JSONDecodeError
 from typing import Any, Optional
@@ -37,6 +39,12 @@ try:
 except ImportError:
     HAS_YFINANCE = False
 
+# Per-request bound for yf.download (the yfinance default, made explicit).
+_YF_TIMEOUT_SEC = 10
+# yfinance's Ticker.info takes no timeout argument, so the caller enforces a
+# deadline instead of relying on the library's internal default.
+_INFO_DEADLINE_SEC = 30
+
 # yfinance uses curl_cffi, whose transport errors are unrelated to requests.
 _YF_ERRORS: tuple = ()
 try:
@@ -61,6 +69,15 @@ except ImportError:
     HAS_REQUESTS = False
 
 _REQUEST_ERRORS: tuple = (RequestException,) if HAS_REQUESTS else ()
+
+
+def _info_with_deadline(symbol: str) -> dict:
+    """Return ``yf.Ticker(symbol).info`` or raise FutureTimeoutError after the deadline."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        return executor.submit(lambda: yf.Ticker(symbol).info).result(timeout=_INFO_DEADLINE_SEC)
+    finally:
+        executor.shutdown(wait=False)
 
 
 # ---------------------------------------------------------------------------
@@ -421,10 +438,19 @@ class ETFScanner:
 
         try:
             data = self._get_cached(symbol, period="6mo")
-            if data is None or data.empty or "Volume" not in data.columns:
+            if data is None or data.empty:
+                return result
+            # Single-symbol downloads use (Price, Ticker) columns in yfinance 1.x.
+            # Keep the cached frame intact; only normalize this local view.
+            if isinstance(data.columns, pd.MultiIndex):
+                data = data.droplevel(1, axis=1)
+            if "Volume" not in data.columns:
                 return result
 
-            volume = data["Volume"].dropna()
+            volume = data["Volume"]
+            if not isinstance(volume, pd.Series):
+                return result  # Duplicate/multiple ticker columns are ambiguous.
+            volume = volume.dropna()
             if len(volume) < 20:
                 return result
 
@@ -460,6 +486,7 @@ class ETFScanner:
                 "group_by": "ticker",
                 "threads": True,
                 "progress": False,
+                "timeout": _YF_TIMEOUT_SEC,
             }
             if self._as_of_date is None:
                 kwargs["period"] = "1y"
@@ -654,7 +681,19 @@ class ETFScanner:
     @staticmethod
     def _calculate_rsi(prices: pd.Series, period: int = 14) -> Optional[float]:
         """Calculate RSI using Wilder's smoothing method."""
+        if type(period) is not int or period <= 0:
+            return None
         if prices is None or len(prices) < period + 1:
+            return None
+        try:
+            values = prices.astype(float)
+        except (TypeError, ValueError):
+            return None
+        arr = values.to_numpy()
+        if not bool((np.isfinite(arr) & (arr > 0)).all()):
+            # A missing or non-finite close would otherwise be read as a zero
+            # daily change and fabricate an RSI; the other skill copies fail
+            # closed on the same input.
             return None
 
         deltas = prices.diff()
@@ -673,10 +712,13 @@ class ETFScanner:
             avg_loss = (avg_loss * (period - 1) + losses.iloc[i]) / period
 
         if avg_loss == 0:
-            return 100.0
+            # A series with no movement is undefined, not overbought.
+            return None if avg_gain == 0 else 100.0
 
         rs = avg_gain / avg_loss
         rsi = 100.0 - (100.0 / (1.0 + rs))
+        if not np.isfinite(rsi):
+            return None
         return round(rsi, 2)
 
     @staticmethod
@@ -707,9 +749,8 @@ class ETFScanner:
     def _get_pe_ratio(self, symbol: str) -> Optional[float]:
         """Get trailing P/E ratio for a symbol via yfinance info."""
         try:
-            ticker = yf.Ticker(symbol)
-            info = ticker.info
-        except (*_YF_ERRORS, *_REQUEST_ERRORS, JSONDecodeError):
+            info = _info_with_deadline(symbol)
+        except (*_YF_ERRORS, *_REQUEST_ERRORS, JSONDecodeError, FutureTimeoutError):
             print("WARN: Degraded P/E lookup; provider unavailable", file=sys.stderr)
             return None
         pe = info.get("trailingPE")
@@ -728,7 +769,7 @@ class ETFScanner:
 
         try:
             if self._as_of_date is None:
-                data = yf.download(symbol, period=period, progress=False)
+                data = yf.download(symbol, period=period, progress=False, timeout=_YF_TIMEOUT_SEC)
             else:
                 lookback_days = 190 if period == "6mo" else 370
                 data = yf.download(
@@ -736,6 +777,7 @@ class ETFScanner:
                     start=(self._as_of_date - timedelta(days=lookback_days)).isoformat(),
                     end=(self._as_of_date + timedelta(days=1)).isoformat(),
                     progress=False,
+                    timeout=_YF_TIMEOUT_SEC,
                 )
             if self._as_of_date is not None:
                 data = _frame_on_or_before(data, self._as_of_date)
